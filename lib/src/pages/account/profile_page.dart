@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:image_picker/image_picker.dart';
@@ -77,14 +78,17 @@ class _AccountProfilePageState extends State<AccountProfilePage> {
       } catch (_) {
         _error = 'No se pudo cargar la foto. Tus datos sí están disponibles.';
       }
-    } catch (_) {
-      _error = 'No se pudo cargar el perfil.';
+    } catch (error) {
+      _error = AppAlert.fromError(error).text;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    AlertAction operation = AlertAction.profile,
+  }) async {
     if (_busy) return;
     setState(() {
       _busy = true;
@@ -102,7 +106,7 @@ class _AccountProfilePageState extends State<AccountProfilePage> {
         setState(
           () => _error = e is FormatException
               ? e.message.toString()
-              : 'No se pudo guardar. Revisa la conexión o intenta más tarde.',
+              : AppAlert.fromError(e, action: operation).text,
         );
       }
     } finally {
@@ -124,7 +128,7 @@ class _AccountProfilePageState extends State<AccountProfilePage> {
           )?.queryParameters['v'],
         );
         if (mounted) setState(() => _photo = photo);
-      });
+      }, operation: AlertAction.photo);
     } catch (_) {
       if (mounted) {
         setState(

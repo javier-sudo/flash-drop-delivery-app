@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:get/get.dart';
 
 import 'package:proyecto_app_delivery_gessof/src/providers/app_provider.dart';
@@ -10,7 +11,7 @@ import 'package:proyecto_app_delivery_gessof/src/utils/order_status.dart';
 import 'package:proyecto_app_delivery_gessof/src/widgets/ui/common.dart';
 import 'package:proyecto_app_delivery_gessof/src/widgets/ui/illustration.dart';
 
-enum _Filter { all, active, delivered }
+enum _Filter { all, active, payment, delivered }
 
 class ClientOrdersListWidget extends StatefulWidget {
   const ClientOrdersListWidget({super.key});
@@ -66,11 +67,11 @@ class _ClientOrdersListWidgetState extends State<ClientOrdersListWidget> {
         _orders = data;
         _loading = false;
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       if (!silent) {
         setState(() {
-          _error = 'No se pudieron cargar tus pedidos';
+          _error = AppAlert.fromError(error).text;
           _loading = false;
         });
       }
@@ -107,8 +108,12 @@ class _ClientOrdersListWidgetState extends State<ClientOrdersListWidget> {
       );
     }
 
-    final active = _orders
-        .where((o) => !OrderStage.of(o['status']).isClosed)
+    final active = _orders.where((o) {
+      final stage = OrderStage.of(o['status']);
+      return !stage.isClosed && !stage.isAwaitingPayment;
+    }).toList();
+    final awaitingPayment = _orders
+        .where((o) => OrderStage.of(o['status']).isAwaitingPayment)
         .toList();
     final history = _orders
         .where((o) => OrderStage.of(o['status']).isDelivered)
@@ -117,10 +122,12 @@ class _ClientOrdersListWidgetState extends State<ClientOrdersListWidget> {
       final stage = OrderStage.of(o['status']);
       return stage.isClosed && !stage.isDelivered;
     }).toList();
-    final showActive = _filter != _Filter.delivered;
-    final showHistory = _filter != _Filter.active;
+    final showActive = _filter == _Filter.all || _filter == _Filter.active;
+    final showPayment = _filter == _Filter.all || _filter == _Filter.payment;
+    final showHistory = _filter == _Filter.all || _filter == _Filter.delivered;
     final shown =
         (showActive ? active.length : 0) +
+        (showPayment ? awaitingPayment.length : 0) +
         (showHistory ? history.length : 0) +
         (_filter == _Filter.all ? closed.length : 0);
 
@@ -134,6 +141,7 @@ class _ClientOrdersListWidgetState extends State<ClientOrdersListWidget> {
           _FilterBar(
             value: _filter,
             activeCount: active.length,
+            paymentCount: awaitingPayment.length,
             deliveredCount: history.length,
             onChanged: (f) => setState(() => _filter = f),
           ),
@@ -143,6 +151,8 @@ class _ClientOrdersListWidgetState extends State<ClientOrdersListWidget> {
               child: Text(
                 _filter == _Filter.delivered
                     ? 'Aún no tienes pedidos entregados.'
+                    : _filter == _Filter.payment
+                    ? 'No tienes pedidos por pagar.'
                     : 'No tienes pedidos en curso.',
                 textAlign: TextAlign.center,
                 style: FD.text(14, color: FD.muted),
@@ -156,6 +166,11 @@ class _ClientOrdersListWidgetState extends State<ClientOrdersListWidget> {
           if (showHistory && history.isNotEmpty) ...[
             const SectionTitle('Historial'),
             for (final o in history)
+              _PastOrderCard(order: o, onTap: () => _openTracking(o)),
+          ],
+          if (showPayment && awaitingPayment.isNotEmpty) ...[
+            const SectionTitle('Por pagar'),
+            for (final o in awaitingPayment)
               _PastOrderCard(order: o, onTap: () => _openTracking(o)),
           ],
           if (_filter == _Filter.all && closed.isNotEmpty) ...[
@@ -174,12 +189,14 @@ class _ClientOrdersListWidgetState extends State<ClientOrdersListWidget> {
 class _FilterBar extends StatelessWidget {
   final _Filter value;
   final int activeCount;
+  final int paymentCount;
   final int deliveredCount;
   final ValueChanged<_Filter> onChanged;
 
   const _FilterBar({
     required this.value,
     required this.activeCount,
+    required this.paymentCount,
     required this.deliveredCount,
     required this.onChanged,
   });
@@ -189,6 +206,7 @@ class _FilterBar extends StatelessWidget {
     final options = [
       (_Filter.all, 'Todos'),
       (_Filter.active, 'En curso · $activeCount'),
+      (_Filter.payment, 'Por pagar · $paymentCount'),
       (_Filter.delivered, 'Entregados · $deliveredCount'),
     ];
     return SingleChildScrollView(
@@ -276,7 +294,8 @@ class _ActiveOrderCard extends StatelessWidget {
                       style: FD.text(13.5, weight: FontWeight.w600),
                     ),
                     const SizedBox(height: 14),
-                    if (!stage.isAwaitingPayment) StageProgressBars(step: stage.step),
+                    if (!stage.isAwaitingPayment)
+                      StageProgressBars(step: stage.step),
                     const SizedBox(height: 12),
                     Row(
                       children: [
@@ -316,6 +335,7 @@ class _PastOrderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final awaitingPayment = OrderStage.of(order['status']).isAwaitingPayment;
     return WhiteCard(
       margin: const EdgeInsets.fromLTRB(14, 0, 14, 10),
       padding: const EdgeInsets.all(14),
@@ -333,6 +353,8 @@ class _PastOrderCard extends StatelessWidget {
             child: Icon(
               OrderStage.of(order['status']).isDelivered
                   ? Icons.check_rounded
+                  : awaitingPayment
+                  ? Icons.payment_outlined
                   : Icons.cancel_outlined,
               color: FD.navy,
             ),
@@ -350,6 +372,11 @@ class _PastOrderCard extends StatelessWidget {
                   '${order['code'] ?? ''} · ${order['status']}',
                   style: FD.text(12.5, color: FD.muted),
                 ),
+                if (awaitingPayment)
+                  Text(
+                    'Revisar pago',
+                    style: FD.text(12.5, weight: FontWeight.w700),
+                  ),
               ],
             ),
           ),

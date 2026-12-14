@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:get/get.dart';
 import 'package:proyecto_app_delivery_gessof/src/data/demo_data.dart';
 import 'package:proyecto_app_delivery_gessof/src/environment/environment.dart';
@@ -101,17 +102,18 @@ class LoginController extends GetxController {
         await SessionManager.instance.saveAuthenticatedSession(map);
         goToRolesPage();
       } else {
+        final alert = AppAlert.fromResponse(resp, action: AlertAction.login);
         Get.snackbar(
-          'Login fallido',
-          resp.message ?? 'Credenciales invalidas',
+          alert.title,
+          alert.message,
           snackPosition: SnackPosition.BOTTOM,
         );
       }
     } catch (e) {
-      debugPrint('Login fallido: $e');
+      final alert = AppAlert.fromError(e, action: AlertAction.login);
       Get.snackbar(
-        'Error',
-        'No se pudo iniciar la sesión. Intenta nuevamente.',
+        alert.title,
+        alert.message,
         snackPosition: SnackPosition.BOTTOM,
       );
     } finally {

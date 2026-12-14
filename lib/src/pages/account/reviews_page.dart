@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:get/get.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/app_provider.dart';
 import 'package:proyecto_app_delivery_gessof/src/theme/app_theme.dart';
@@ -87,11 +88,11 @@ class _ReviewsPageState extends State<ReviewsPage> {
           _selectedType = types.isEmpty ? null : types.first;
         }
       });
-    } catch (_) {
+    } catch (error) {
       if (mounted && revision == _loadRevision) {
         setState(() {
           _needsRefresh = true;
-          _error = 'No se pudieron actualizar las calificaciones.';
+          _error = AppAlert.fromError(error).text;
         });
       }
     } finally {
@@ -147,12 +148,11 @@ class _ReviewsPageState extends State<ReviewsPage> {
             : '${_pending.first['targetType']}';
       });
       await _load(quiet: true);
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(() {
           _needsRefresh = true;
-          _error =
-              'No pudimos confirmar el envío. Actualiza antes de reintentar; tu comentario sigue aquí.';
+          _error = AppAlert.fromError(error, action: AlertAction.review).text;
         });
       }
     } finally {

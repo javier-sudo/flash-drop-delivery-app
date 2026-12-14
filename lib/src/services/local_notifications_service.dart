@@ -6,6 +6,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/notifications/notice_store.dart';
+import 'package:proyecto_app_delivery_gessof/src/services/notifications/tab_requests.dart';
+import 'package:proyecto_app_delivery_gessof/src/services/session_manager.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/notifications/order_notification_rules.dart';
 
 /// Avisos locales de pedidos (F9).
@@ -18,8 +20,10 @@ class LocalNotificationsService {
 
   static final instance = LocalNotificationsService._();
 
+  static const newOrdersChannelId = 'flashdrop_new_orders';
+
   static const _newOrdersChannel = AndroidNotificationChannel(
-    'flashdrop_new_orders',
+    newOrdersChannelId,
     'Pedidos nuevos',
     description: 'Pedidos nuevos del local y pedidos disponibles para retirar.',
     importance: Importance.high,
@@ -40,7 +44,11 @@ class LocalNotificationsService {
     'store': 'store',
     'courierRoutes': 'courier_routes',
     'courierAvailable': 'courier_available',
+    'sessionExpired': SessionManager.sessionExpiredNoticeKey,
   };
+
+  /// Id fijo del aviso de sesión vencida (los fijos van bajo 10000).
+  static const sessionExpiredNoticeId = 9300;
 
   /// Claves de GetStorage anteriores a F9: se borran al cerrar sesión.
   static const _legacyKeys = [
@@ -64,7 +72,7 @@ class LocalNotificationsService {
     try {
       await _plugin.initialize(
         const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          android: AndroidInitializationSettings('@drawable/ic_stat_flashdrop'),
         ),
         onDidReceiveNotificationResponse: handleTaps
             ? (response) => openFromPayload(response.payload)
@@ -104,6 +112,8 @@ class LocalNotificationsService {
     final target = parsePayload(payload);
     if (target == null) return;
     if (GetStorage().read('user') is! Map) return;
+    // Con la app en la misma ruta, GetX no navega: se cambia la pestaña (B3).
+    if (TabRequests.focusIfCurrent(target.route, Get.currentRoute)) return;
     final orderId = target.orderId;
     Get.toNamed(
       target.route,
@@ -158,6 +168,10 @@ class LocalNotificationsService {
             ...?(previous['codes'] as Map?),
             ...batch.state['codes'] as Map,
           },
+          'assignments': {
+            ...?(previous['assignments'] as Map?),
+            ...batch.state['assignments'] as Map,
+          },
         },
       );
     });
@@ -166,12 +180,26 @@ class LocalNotificationsService {
   Future<void> observeStore(
     List<Map<String, dynamic>> orders, {
     bool notify = true,
+    bool partial = false,
   }) {
-    return _apply(
-      'store',
-      notify,
-      (previous) => OrderNotificationRules.store(previous, orders),
-    );
+    return _apply('store', notify, (previous) {
+      final batch = OrderNotificationRules.store(previous, orders);
+      if (!partial || previous == null) return batch;
+      return NoticeBatch(
+        show: batch.show,
+        cancel: batch.cancel,
+        state: {
+          'statuses': {
+            ...?(previous['statuses'] as Map?),
+            ...batch.state['statuses'] as Map,
+          },
+          'assignments': {
+            ...?(previous['assignments'] as Map?),
+            ...batch.state['assignments'] as Map,
+          },
+        },
+      );
+    });
   }
 
   /// [available] se ignora si el repartidor está "No disponible" o tiene una
@@ -200,6 +228,46 @@ class LocalNotificationsService {
         now: now ?? DateTime.now(),
       ),
     );
+  }
+
+  /// Avisa una sola vez que la sesión venció. La marca se borra al volver a
+  /// iniciar sesión (SessionManager.saveAuthenticatedSession).
+  Future<void>? _expiryNotice;
+
+  Future<void> showSessionExpired() => _expiryNotice ??= _showSessionExpired()
+      .whenComplete(() => _expiryNotice = null);
+
+  Future<void> _showSessionExpired() async {
+    try {
+      final key = _stateKeys['sessionExpired']!;
+      if (await NoticeStore.instance.readState(key) != null) return;
+      await NoticeStore.instance.writeState(key, {
+        'at': DateTime.now().toIso8601String(),
+      });
+      await _cancelAllOrderNotices();
+      await _show(
+        const OrderNotice(
+          id: sessionExpiredNoticeId,
+          channel: NoticeChannel.myOrders,
+          title: 'Tu sesión expiró',
+          body:
+              'Abre FlashDrop y vuelve a iniciar sesión para seguir recibiendo avisos.',
+          route: '/',
+          priority: NoticePriority.high,
+        ),
+      );
+    } catch (e) {
+      debugPrint('No se pudo avisar la sesión vencida: $e');
+    }
+  }
+
+  Future<void> _cancelAllOrderNotices() async {
+    if (!_initialized) return;
+    try {
+      await _plugin.cancelAll();
+    } catch (e) {
+      debugPrint('No se pudieron quitar los avisos anteriores: $e');
+    }
   }
 
   /// Olvida lo visto y quita los avisos (al cerrar sesión).

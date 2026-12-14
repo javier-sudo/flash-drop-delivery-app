@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/app_provider.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/format.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/product_price.dart';
 import 'package:proyecto_app_delivery_gessof/src/widgets/ui/app_image.dart';
 
 class RestaurantProductsPage extends StatefulWidget {
@@ -39,9 +41,9 @@ class _RestaurantProductsPageState extends State<RestaurantProductsPage> {
           categories = values[1];
         });
       }
-    } catch (_) {
+    } catch (failure) {
       if (mounted) {
-        setState(() => error = 'No se pudieron cargar los productos.');
+        setState(() => error = AppAlert.fromError(failure).text);
       }
     } finally {
       if (mounted) setState(() => loading = false);
@@ -58,7 +60,12 @@ class _RestaurantProductsPageState extends State<RestaurantProductsPage> {
         ),
       ),
     );
-    if (saved == true && mounted) await load();
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Producto guardado')));
+      await load();
+    }
   }
 
   Future<void> deactivateProduct(Map<String, dynamic> product) async {
@@ -83,13 +90,17 @@ class _RestaurantProductsPageState extends State<RestaurantProductsPage> {
     setState(() => loading = true);
     try {
       await widget.provider.deactivateMyProduct(product['id'] as Object);
-      if (mounted) await load();
-    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Producto desactivado')));
+        await load();
+      }
+    } catch (failure) {
       if (mounted) {
         setState(() {
           loading = false;
-          error =
-              'No se pudo confirmar la desactivación. Actualiza antes de reintentar.';
+          error = AppAlert.fromError(failure, action: AlertAction.product).text;
         });
       }
     }
@@ -177,7 +188,7 @@ class _ProductEditorState extends State<_ProductEditor> {
     text: '${widget.product?['description'] ?? ''}',
   );
   late final price = TextEditingController(
-    text: widget.product == null ? '' : '${widget.product!['price']}',
+    text: productPriceEditorText(widget.product?['price']),
   );
   int? categoryId;
   String? imageKey;
@@ -239,7 +250,7 @@ class _ProductEditorState extends State<_ProductEditor> {
       await widget.provider.saveMyProduct({
         'name': name.text.trim(),
         'description': description.text.trim(),
-        'price': double.parse(price.text.trim().replaceAll(',', '.')),
+        'price': parseProductPriceClp(price.text)!,
         'categoryId': categoryId,
         'available': available,
         'dimension': dimension,
@@ -251,7 +262,7 @@ class _ProductEditorState extends State<_ProductEditor> {
         setState(
           () => error = e is FormatException
               ? e.message
-              : 'No se pudo confirmar el guardado. Actualiza la lista antes de reintentar.',
+              : AppAlert.fromError(e, action: AlertAction.product).text,
         );
       }
     } finally {
@@ -288,16 +299,11 @@ class _ProductEditorState extends State<_ProductEditor> {
           TextFormField(
             controller: price,
             enabled: !busy,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Precio'),
-            validator: (v) {
-              final value = double.tryParse(
-                (v ?? '').trim().replaceAll(',', '.'),
-              );
-              return value == null || !value.isFinite || value <= 0
-                  ? 'Ingresa un precio mayor que cero.'
-                  : null;
-            },
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Precio (CLP)'),
+            validator: (v) => parseProductPriceClp(v ?? '') == null
+                ? 'Ingresa pesos enteros entre 1 y 10.000.000.'
+                : null,
           ),
           DropdownButtonFormField<int>(
             value: widget.categories.any((c) => toInt(c['id']) == categoryId)

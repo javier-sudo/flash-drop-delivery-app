@@ -57,6 +57,30 @@ class RestaurantManagementFake extends AppProvider {
 }
 
 void main() {
+  for (final value in ['6.800', '1500,50', '1500.50', '10000001']) {
+    testWidgets('precio CLP valida $value sin alterar el monto', (
+      tester,
+    ) async {
+      final api = RestaurantManagementFake();
+      await tester.pumpWidget(
+        MaterialApp(home: RestaurantProductsPage(provider: api)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pizza'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).at(2), value);
+      await tester.ensureVisible(find.text('Guardar producto'));
+      await tester.tap(find.text('Guardar producto'));
+      await tester.pumpAndSettle();
+      if (value == '6.800') {
+        expect(api.saved?['price'], 6800);
+        expect(api.saved?['price'], isA<int>());
+      } else {
+        expect(api.saved, isNull);
+      }
+    });
+  }
+
   testWidgets('crear producto valida nombre y precio antes de guardar', (
     tester,
   ) async {

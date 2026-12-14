@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/pages/account/support_page.dart';
 import 'package:proyecto_app_delivery_gessof/src/environment/environment.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/account/delete_account_page.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/account/profile_page.dart';
@@ -196,30 +197,45 @@ class _HomeHeader extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: InkWell(
+                child: Semantics(
+                  container: true,
+                  button: true,
+                  label: 'Cambiar dirección de entrega',
+                  value: address.isEmpty
+                      ? 'Sin dirección seleccionada'
+                      : address,
                   onTap: onAddress,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Entregar en', style: FD.text(12, color: FD.brown)),
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              address.isEmpty ? 'Elige tu dirección' : address,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: FD.text(15, weight: FontWeight.w700),
+                  excludeSemantics: true,
+                  child: InkWell(
+                    onTap: onAddress,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Entregar en',
+                          style: FD.text(12, color: FD.brown),
+                        ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                address.isEmpty
+                                    ? 'Elige tu dirección'
+                                    : address,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: FD.text(15, weight: FontWeight.w700),
+                              ),
                             ),
-                          ),
-                          const Icon(
-                            Icons.keyboard_arrow_down_rounded,
-                            size: 18,
-                            color: FD.navy,
-                          ),
-                        ],
-                      ),
-                    ],
+                            const Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 18,
+                              color: FD.navy,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -228,35 +244,42 @@ class _HomeHeader extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          Material(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            elevation: 0,
-            child: InkWell(
+          Semantics(
+            container: true,
+            button: true,
+            label: 'Buscar comercios o productos',
+            onTap: onSearch,
+            excludeSemantics: true,
+            child: Material(
+              color: Colors.white,
               borderRadius: BorderRadius.circular(16),
-              onTap: onSearch,
-              child: Container(
-                height: 50,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: const [
-                    BoxShadow(color: Color(0x1F0E1A35), offset: Offset(0, 3)),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.search_rounded, color: FD.navy),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Busca comercios o productos…',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: FD.text(15, color: FD.muted),
+              elevation: 0,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: onSearch,
+                child: Container(
+                  height: 50,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: const [
+                      BoxShadow(color: Color(0x1F0E1A35), offset: Offset(0, 3)),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.search_rounded, color: FD.navy),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Busca comercios o productos…',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: FD.text(15, color: FD.muted),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -274,53 +297,61 @@ class _CartButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'Ver carrito',
-      child: GestureDetector(
-        onTap: onTap,
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: FD.navy,
-                  borderRadius: BorderRadius.circular(14),
+    return Semantics(
+      container: true,
+      button: true,
+      label: 'Ver carrito',
+      value: count == 1 ? '1 producto' : '$count productos',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: 'Ver carrito',
+        child: GestureDetector(
+          onTap: onTap,
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    color: FD.navy,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  alignment: Alignment.center,
+                  child: const Icon(
+                    Icons.shopping_cart_outlined,
+                    color: FD.yellow,
+                    size: 22,
+                  ),
                 ),
-                alignment: Alignment.center,
-                child: const Icon(
-                  Icons.shopping_cart_outlined,
-                  color: FD.yellow,
-                  size: 22,
-                ),
-              ),
-              if (count > 0)
-                Positioned(
-                  top: -5,
-                  right: -5,
-                  child: Container(
-                    constraints: const BoxConstraints(minWidth: 20),
-                    height: 20,
-                    padding: const EdgeInsets.symmetric(horizontal: 5),
-                    decoration: BoxDecoration(
-                      color: FD.blue,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: FD.yellow, width: 2),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      '$count',
-                      style: FD.text(
-                        10,
-                        weight: FontWeight.w800,
-                        color: Colors.white,
+                if (count > 0)
+                  Positioned(
+                    top: -5,
+                    right: -5,
+                    child: Container(
+                      constraints: const BoxConstraints(minWidth: 20),
+                      height: 20,
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      decoration: BoxDecoration(
+                        color: FD.blue,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: FD.yellow, width: 2),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        '$count',
+                        style: FD.text(
+                          10,
+                          weight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -597,7 +628,11 @@ class _SearchTabState extends State<SearchTab> {
                         tooltip: 'Limpiar',
                         visualDensity: VisualDensity.compact,
                         onPressed: () => setState(_controller.clear),
-                        icon: const Icon(Icons.close_rounded, color: FD.navy),
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          color: FD.navy,
+                          semanticLabel: 'Limpiar búsqueda',
+                        ),
                       ),
                   ],
                 ),
@@ -782,6 +817,10 @@ class _ProfileTabState extends State<ProfileTab> {
               _ProfileRow(
                 label: 'Mis calificaciones',
                 onTap: () => Get.to(() => const ReviewsPage()),
+              ),
+              _ProfileRow(
+                label: 'Ayuda y soporte',
+                onTap: () => Get.to(() => const SupportPage(role: 'CLIENTE')),
               ),
               _ProfileRow(
                 label: 'Direcciones',

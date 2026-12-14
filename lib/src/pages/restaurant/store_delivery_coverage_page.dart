@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
@@ -85,9 +86,14 @@ class _StoreDeliveryCoveragePageState extends State<StoreDeliveryCoveragePage> {
         _radius.text = '${store['deliveryRadiusKm'] ?? ''}';
         _loaded = true;
       });
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
-        setState(() => _error = 'No se pudo cargar la zona de despacho.');
+        setState(
+          () => _error = AppAlert.fromError(
+            error,
+            action: AlertAction.storeSettings,
+          ).text,
+        );
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -216,12 +222,15 @@ class _StoreDeliveryCoveragePageState extends State<StoreDeliveryCoveragePage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Zona de despacho guardada')),
       );
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(
           () => _error = locationSaved
-              ? 'Ubicacion guardada, pero no se pudo guardar el radio. Reintenta.'
-              : 'No se pudo guardar. Revisa la conexion y reintenta.',
+              ? 'Ubicación guardada, pero no se confirmó el radio. ${AppAlert.fromError(error, action: AlertAction.storeSettings).text}'
+              : AppAlert.fromError(
+                  error,
+                  action: AlertAction.storeSettings,
+                ).text,
         );
       }
     } finally {

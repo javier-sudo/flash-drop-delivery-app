@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:proyecto_app_delivery_gessof/src/pages/account/support_page.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -9,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:proyecto_app_delivery_gessof/src/controllers/driver_controller.dart';
 import 'package:proyecto_app_delivery_gessof/src/environment/environment.dart';
 import 'package:proyecto_app_delivery_gessof/src/models/response_api.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/app_provider.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/local_notifications_service.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/registered_address_resolver.dart';
@@ -195,11 +197,11 @@ class _DeliveryOrdersListPageState extends State<DeliveryOrdersListPage> {
           ? _active
           : _available.take(3).toList();
       await _ensureCoords(mapRoutes);
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       if (!silent) {
         setState(() {
-          _error = 'No se pudieron cargar las rutas';
+          _error = AppAlert.fromError(error).text;
           _loading = false;
         });
       }
@@ -350,14 +352,10 @@ class _DeliveryOrdersListPageState extends State<DeliveryOrdersListPage> {
     try {
       final ids = _selected.map((r) => r['orderId'] as int).toSet();
       final response = await _api.claimDeliveryOrders(orderIds: ids.toList());
+      if (!mounted) return;
       if (response.success != true) {
-        if (mounted) setState(() => _claiming = false);
-        Get.snackbar(
-          'No se pudo tomar la ruta',
-          response.message ?? 'Actualiza la lista e intenta nuevamente.',
-          snackPosition: SnackPosition.BOTTOM,
-          margin: _kSnackMargin,
-        );
+        setState(() => _claiming = false);
+        _showAlert(AppAlert.fromResponse(response, action: AlertAction.claim));
         await _loadRoutes(silent: true);
         return;
       }
@@ -372,14 +370,17 @@ class _DeliveryOrdersListPageState extends State<DeliveryOrdersListPage> {
         _claiming = false;
       });
       await _loadRoutes(silent: true);
-    } catch (_) {
-      if (mounted) setState(() => _claiming = false);
-      Get.snackbar(
-        'Error',
-        'No se pudo tomar los pedidos. Intenta nuevamente.',
-        snackPosition: SnackPosition.BOTTOM,
-        margin: _kSnackMargin,
-      );
+      if (mounted) {
+        _notify(
+          'Ruta asignada',
+          'Los pedidos quedaron asignados a ti. Confirma el retiro al llegar al comercio.',
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _claiming = false);
+      _showAlert(AppAlert.fromError(error, action: AlertAction.claim));
+      await _loadRoutes(silent: true);
     }
   }
 
@@ -413,13 +414,12 @@ class _DeliveryOrdersListPageState extends State<DeliveryOrdersListPage> {
     if (confirmed != true) return;
     final response = await _call(
       () => _api.updateOrderStatus(orderId, 'Retirado'),
+      action: AlertAction.pickup,
     );
     if (response == null) return;
     if (response.success != true) {
-      _notify(
-        'No se pudo actualizar',
-        response.message ?? 'Intenta nuevamente.',
-      );
+      _showAlert(AppAlert.fromResponse(response, action: AlertAction.pickup));
+      await _loadRoutes(silent: true);
       return;
     }
     _notify(
@@ -444,12 +444,19 @@ class _DeliveryOrdersListPageState extends State<DeliveryOrdersListPage> {
       ),
     );
     if (pin == null) return;
-    final response = await _call(() => _api.deliverOrder(orderId, pin));
+    final response = await _call(
+      () => _api.deliverOrder(orderId, pin),
+      action: AlertAction.deliver,
+    );
     if (response == null) return;
     if (response.success != true) {
       final (title, details) = deliveryErrorMessage(response);
       _notify(title, details);
-      if (response.statusCode == 423) await _loadRoutes(silent: true);
+      if (response.statusCode == 423 ||
+          response.statusCode == 409 ||
+          response.statusCode == 404) {
+        await _loadRoutes(silent: true);
+      }
       return;
     }
     _notify(
@@ -496,12 +503,17 @@ class _DeliveryOrdersListPageState extends State<DeliveryOrdersListPage> {
                   ],
                   onChanged: (v) => update(() => status = v ?? status),
                 ),
-              TextField(
-                onChanged: (value) => reason = value,
-                maxLength: 500,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Motivo obligatorio',
+              Semantics(
+                container: true,
+                label: 'Motivo obligatorio',
+                child: TextField(
+                  key: const Key('route_problem_reason'),
+                  onChanged: (value) => reason = value,
+                  maxLength: 500,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Motivo obligatorio',
+                  ),
                 ),
               ),
             ],
@@ -531,6 +543,9 @@ class _DeliveryOrdersListPageState extends State<DeliveryOrdersListPage> {
       () => beforePickup
           ? _api.releaseOrder(orderId, result.$1)
           : _api.cancelAfterPickup(orderId, result.$1, result.$2),
+      action: beforePickup
+          ? AlertAction.release
+          : AlertAction.cancelAfterPickup,
     );
     if (!mounted) return;
     setState(() => _busyOrders.remove(orderId));
@@ -542,34 +557,44 @@ class _DeliveryOrdersListPageState extends State<DeliveryOrdersListPage> {
       );
       await _loadRoutes(silent: true);
     } else {
-      _notify(
-        'No se pudo completar',
-        response.message ?? 'Actualiza la ruta e intenta nuevamente.',
+      final alert = AppAlert.fromResponse(
+        response,
+        action: beforePickup
+            ? AlertAction.release
+            : AlertAction.cancelAfterPickup,
       );
-      if (response.statusCode == 409) await _loadRoutes(silent: true);
+      _showAlert(alert);
+      if (alert.refresh) await _loadRoutes(silent: true);
     }
   }
 
   /// Ejecuta una acción del repartidor; si no hay red avisa y devuelve null.
-  Future<ResponseApi?> _call(Future<ResponseApi> Function() action) async {
+  Future<ResponseApi?> _call(
+    Future<ResponseApi> Function() request, {
+    required AlertAction action,
+  }) async {
     try {
-      return await action();
+      final response = await request();
+      return mounted ? response : null;
     } catch (e) {
-      debugPrint('Acción del repartidor falló: $e');
-      _notify(
-        'Sin conexión',
-        'No pudimos confirmar el resultado. Actualiza la ruta antes de reintentar.',
-      );
+      if (!mounted) return null;
+      _showAlert(AppAlert.fromError(e, action: action));
+      await _loadRoutes(silent: true);
       return null;
     }
   }
 
-  void _notify(String title, String message) => Get.snackbar(
-    title,
-    message,
-    snackPosition: SnackPosition.BOTTOM,
-    margin: _kSnackMargin,
-  );
+  void _showAlert(AppAlert alert) => _notify(alert.title, alert.message);
+
+  void _notify(String title, String message) {
+    if (!mounted) return;
+    Get.snackbar(
+      title,
+      message,
+      snackPosition: SnackPosition.BOTTOM,
+      margin: _kSnackMargin,
+    );
+  }
 
   Future<void> _navigate() async {
     final routes = _mode == _Mode.delivering ? _active : _selected;
@@ -612,6 +637,17 @@ class _DeliveryOrdersListPageState extends State<DeliveryOrdersListPage> {
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Ayuda y soporte',
+            icon: const Icon(Icons.support_agent),
+            onPressed: () => Get.to(
+              () => SupportPage(
+                role: 'REPARTIDOR',
+                provider: _api,
+                orderId: _active.length == 1 ? _active.first['orderId'] : null,
+              ),
+            ),
+          ),
           if (_active.isNotEmpty)
             IconButton(
               tooltip: _shareLocation
@@ -1019,11 +1055,16 @@ class _StatsBanner extends StatelessWidget {
                     ),
                   ),
                 ),
-                Switch(
-                  value: online,
-                  onChanged: onToggle,
-                  activeColor: const Color(0xFF1A1A1A),
-                  activeTrackColor: const Color(0xFFFFB300),
+                Semantics(
+                  container: true,
+                  label: 'Disponible para pedidos',
+                  child: Switch(
+                    key: const Key('delivery_available_switch'),
+                    value: online,
+                    onChanged: onToggle,
+                    activeColor: const Color(0xFF1A1A1A),
+                    activeTrackColor: const Color(0xFFFFB300),
+                  ),
                 ),
               ],
             ),
@@ -1348,184 +1389,195 @@ class _SelectableCard extends StatelessWidget {
     final status = _routeValue(route, 'status', fallback: 'Pendiente');
     final isReady = status.toLowerCase().contains('listo');
     final total = route['total'];
+    final code = '${route['code'] ?? ''}'.trim();
 
-    return GestureDetector(
-      onTap: dimmed ? null : onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        margin: const EdgeInsets.only(bottom: 10),
-        decoration: BoxDecoration(
-          color: dimmed ? const Color(0xFFF5F6F8) : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: selected ? const Color(0xFFFFB300) : const Color(0xFFE4E7EC),
-            width: selected ? 2.5 : 1,
+    // TalkBack anuncia el pedido y si está elegido (B8).
+    return Semantics(
+      container: true,
+      button: true,
+      selected: selected,
+      enabled: !dimmed,
+      label: code.isEmpty ? 'Pedido' : 'Pedido $code',
+      child: GestureDetector(
+        onTap: dimmed ? null : onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          margin: const EdgeInsets.only(bottom: 10),
+          decoration: BoxDecoration(
+            color: dimmed ? const Color(0xFFF5F6F8) : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: selected
+                  ? const Color(0xFFFFB300)
+                  : const Color(0xFFE4E7EC),
+              width: selected ? 2.5 : 1,
+            ),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: const Color(0xFFFFB300).withValues(alpha: 0.18),
+                      blurRadius: 14,
+                      spreadRadius: 1,
+                    ),
+                  ]
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.04),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
           ),
-          boxShadow: selected
-              ? [
-                  BoxShadow(
-                    color: const Color(0xFFFFB300).withValues(alpha: 0.18),
-                    blurRadius: 14,
-                    spreadRadius: 1,
-                  ),
-                ]
-              : [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.04),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Animated check circle
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: selected
-                      ? const Color(0xFFFFB300)
-                      : Colors.transparent,
-                  border: Border.all(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Animated check circle
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
                     color: selected
                         ? const Color(0xFFFFB300)
-                        : const Color(0xFFCDD2D9),
-                    width: 2,
+                        : Colors.transparent,
+                    border: Border.all(
+                      color: selected
+                          ? const Color(0xFFFFB300)
+                          : const Color(0xFFCDD2D9),
+                      width: 2,
+                    ),
                   ),
+                  child: selected
+                      ? const Icon(Icons.check, color: Colors.white, size: 15)
+                      : null,
                 ),
-                child: selected
-                    ? const Icon(Icons.check, color: Colors.white, size: 15)
-                    : null,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _routeTitle(route),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w900,
-                              fontSize: 14,
-                              color: dimmed
-                                  ? const Color(0xFFADB3BA)
-                                  : const Color(0xFF1A1A1A),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _routeTitle(route),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 14,
+                                color: dimmed
+                                    ? const Color(0xFFADB3BA)
+                                    : const Color(0xFF1A1A1A),
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        // Status pill
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isReady
-                                ? const Color(0xFFD1FAE5)
-                                : const Color(0xFFFEF3C7),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            status,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
+                          const SizedBox(width: 8),
+                          // Status pill
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
                               color: isReady
-                                  ? const Color(0xFF065F46)
-                                  : const Color(0xFF92400E),
+                                  ? const Color(0xFFD1FAE5)
+                                  : const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              status,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: isReady
+                                    ? const Color(0xFF065F46)
+                                    : const Color(0xFF92400E),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 7),
-                    _StopRow(
-                      color: const Color(0xFF16824B),
-                      label: 'Retirar',
-                      address: _routeValue(
-                        route,
-                        'pickupAddress',
-                        fallback: 'Local pendiente',
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    _StopRow(
-                      color: const Color(0xFF0C9AF8),
-                      label: 'Entregar',
-                      address: _routeValue(
-                        route,
-                        'deliveryAddress',
-                        fallback: 'Direccion pendiente',
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.schedule_outlined,
-                          size: 13,
-                          color: Color(0xFF9EA5AD),
+                      const SizedBox(height: 7),
+                      _StopRow(
+                        color: const Color(0xFF16824B),
+                        label: 'Retirar',
+                        address: _routeValue(
+                          route,
+                          'pickupAddress',
+                          fallback: 'Local pendiente',
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${_routeValue(route, 'estimatedMinutes', fallback: '--')} min',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF7B8189),
+                      ),
+                      const SizedBox(height: 4),
+                      _StopRow(
+                        color: const Color(0xFF0C9AF8),
+                        label: 'Entregar',
+                        address: _routeValue(
+                          route,
+                          'deliveryAddress',
+                          fallback: 'Direccion pendiente',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.schedule_outlined,
+                            size: 13,
+                            color: Color(0xFF9EA5AD),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        const Icon(
-                          Icons.route_outlined,
-                          size: 13,
-                          color: Color(0xFF9EA5AD),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Text(
-                            deliveryOrderDistance(route) == null
-                                ? 'Sin distancia'
-                                : '${deliveryOrderDistance(route)!.toStringAsFixed(1)} km',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          const SizedBox(width: 4),
+                          Text(
+                            '${_routeValue(route, 'estimatedMinutes', fallback: '--')} min',
                             style: const TextStyle(
                               fontSize: 12,
                               color: Color(0xFF7B8189),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            total == null ? '' : _clp(total),
-                            textAlign: TextAlign.end,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w900,
-                              color: dimmed
-                                  ? const Color(0xFFADB3BA)
-                                  : const Color(0xFF1A1A1A),
+                          const SizedBox(width: 12),
+                          const Icon(
+                            Icons.route_outlined,
+                            size: 13,
+                            color: Color(0xFF9EA5AD),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              deliveryOrderDistance(route) == null
+                                  ? 'Sin distancia'
+                                  : '${deliveryOrderDistance(route)!.toStringAsFixed(1)} km',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF7B8189),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              total == null ? '' : _clp(total),
+                              textAlign: TextAlign.end,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                color: dimmed
+                                    ? const Color(0xFFADB3BA)
+                                    : const Color(0xFF1A1A1A),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1831,10 +1883,20 @@ class _ActiveOrderTile extends StatelessWidget {
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
             ),
           ),
-          IconButton(
-            tooltip: needsPickup ? 'Soltar pedido' : 'Anular pedido',
-            onPressed: busy ? null : onProblem,
-            icon: const Icon(Icons.more_vert),
+          // El tooltip no llega a TalkBack: el nombre va en Semantics (B8).
+          Semantics(
+            container: true,
+            label: needsPickup ? 'Soltar pedido' : 'Anular pedido',
+            button: true,
+            excludeSemantics: true,
+            enabled: !busy,
+            onTap: busy ? null : onProblem,
+            child: IconButton(
+              key: const Key('route_problem_button'),
+              tooltip: needsPickup ? 'Soltar pedido' : 'Anular pedido',
+              onPressed: busy ? null : onProblem,
+              icon: const Icon(Icons.more_vert),
+            ),
           ),
         ],
       ),
@@ -1912,24 +1974,8 @@ class _DeliveryPinDialogState extends State<_DeliveryPinDialog> {
 
 /// Título y detalle del aviso cuando Orders rechaza la entrega.
 (String, String) deliveryErrorMessage(ResponseApi response) {
-  final title = switch (response.statusCode) {
-    409 => 'Pedido no disponible',
-    423 => 'Entrega bloqueada',
-    422 when response.codeRenewed == true => 'Código renovado',
-    422 => 'Código incorrecto',
-    _ => 'No se pudo actualizar',
-  };
-  final details = <String>[
-    if ((response.message ?? '').trim().isNotEmpty) response.message!.trim(),
-    if (response.codeRenewed == true)
-      'El cliente ya puede consultar el nuevo código en su app.',
-    if (response.remainingAttempts != null &&
-        response.codeRenewed != true &&
-        response.statusCode == 422 &&
-        !(response.message ?? '').toLowerCase().contains('intento'))
-      'Intentos restantes: ${response.remainingAttempts}.',
-  ].join('\n');
-  return (title, details.isEmpty ? 'Intenta nuevamente.' : details);
+  final alert = AppAlert.fromResponse(response, action: AlertAction.deliver);
+  return (alert.title, alert.message);
 }
 
 /// Asignado (o listo/pendiente): el repartidor aún debe retirarlo en el local.

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/pages/account/support_page.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/account/profile_page.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/account/reviews_page.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/public_order_id.dart';
@@ -10,6 +12,7 @@ import 'package:proyecto_app_delivery_gessof/src/models/user.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/delivery/orders/list/delivery_orders_list_page.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/home/home_controller.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/app_provider.dart';
+import 'package:proyecto_app_delivery_gessof/src/services/notifications/tab_requests.dart';
 import 'package:proyecto_app_delivery_gessof/src/theme/app_theme.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/format.dart';
 import 'package:proyecto_app_delivery_gessof/src/widgets/ui/illustration.dart';
@@ -34,6 +37,21 @@ class _DeliveryHomePageState extends State<DeliveryHomePage> {
     super.initState();
     Get.put(HomeController());
     if (!Get.isRegistered<DriverController>()) Get.put(DriverController());
+    TabRequests.delivery.addListener(_onTabRequested);
+    _onTabRequested();
+  }
+
+  @override
+  void dispose() {
+    TabRequests.delivery.removeListener(_onTabRequested);
+    super.dispose();
+  }
+
+  void _onTabRequested() {
+    final tab = TabRequests.delivery.value;
+    if (tab == null) return;
+    TabRequests.delivery.value = null;
+    if (mounted && tab != _tab) setState(() => _tab = tab);
   }
 
   @override
@@ -43,7 +61,7 @@ class _DeliveryHomePageState extends State<DeliveryHomePage> {
         index: _tab,
         children: [
           TickerMode(enabled: _tab == 0, child: const DeliveryOrdersListPage()),
-          _HistoryTab(key: ValueKey(_historyVersion)),
+          DeliveryHistoryPage(key: ValueKey(_historyVersion)),
           const _ProfileTab(),
         ],
       ),
@@ -99,24 +117,66 @@ class _DeliveryHomePageState extends State<DeliveryHomePage> {
 
 // ─── Historial ────────────────────────────────────────────────────────────────
 
-class _HistoryTab extends StatefulWidget {
-  const _HistoryTab({super.key});
-
-  @override
-  State<_HistoryTab> createState() => _HistoryTabState();
+int? _historyTotal(Object? value) {
+  final number = value is num ? value : num.tryParse('${value ?? ''}');
+  if (number == null ||
+      !number.isFinite ||
+      number < 0 ||
+      number != number.truncateToDouble()) {
+    return null;
+  }
+  final integer = number.toInt();
+  return integer.toDouble() == number ? integer : null;
 }
 
-class _HistoryTabState extends State<_HistoryTab> {
-  final _api = Get.isRegistered<AppProvider>()
-      ? Get.find<AppProvider>()
-      : AppProvider();
+String _historyCode(Map<String, dynamic> route) {
+  final code = route['code'];
+  if (code is String && code.trim().isNotEmpty) return code.trim();
+  final id = publicOrderId(route['orderId']);
+  return id == null ? 'Pedido sin código' : 'FD-$id';
+}
+
+String _historyRestaurant(Map<String, dynamic> route) {
+  final name = route['restaurantName'];
+  return name is String && name.trim().isNotEmpty
+      ? name.trim()
+      : 'Comercio no informado';
+}
+
+class DeliveryHistoryPage extends StatefulWidget {
+  const DeliveryHistoryPage({super.key, this.provider});
+
+  final AppProvider? provider;
+
+  @override
+  State<DeliveryHistoryPage> createState() => _DeliveryHistoryPageState();
+}
+
+class _DeliveryHistoryPageState extends State<DeliveryHistoryPage> {
+  late final _api =
+      widget.provider ??
+      (Get.isRegistered<AppProvider>()
+          ? Get.find<AppProvider>()
+          : AppProvider());
   late Future<List<Map<String, dynamic>>> _future = _load();
 
   Future<List<Map<String, dynamic>>> _load() async {
     final routes = await _api.getDeliveryRoutes();
     return routes
-        .where((r) => '${r['status']}'.toLowerCase().contains('entregado'))
+        .where((r) => '${r['status']}'.trim().toLowerCase() == 'entregado')
         .toList();
+  }
+
+  Future<void> _refresh() async {
+    final pending = _load();
+    setState(() {
+      _future = pending;
+    });
+    try {
+      await pending;
+    } catch (_) {
+      // FutureBuilder displays the error and offers another retry.
+    }
   }
 
   @override
@@ -142,10 +202,13 @@ class _HistoryTabState extends State<_HistoryTab> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('No se pudo cargar el historial'),
+                  Text(
+                    AppAlert.fromError(snapshot.error!).text,
+                    textAlign: TextAlign.center,
+                  ),
                   const SizedBox(height: 12),
                   FilledButton(
-                    onPressed: () => setState(() => _future = _load()),
+                    onPressed: _refresh,
                     child: const Text('Reintentar'),
                   ),
                 ],
@@ -153,16 +216,16 @@ class _HistoryTabState extends State<_HistoryTab> {
             );
           }
           final routes = snapshot.data ?? [];
-          final total = routes.fold<double>(
+          final amounts = routes.map((r) => _historyTotal(r['total'])).toList();
+          final missingAmounts = amounts.where((value) => value == null).length;
+          final total = amounts.whereType<int>().fold<int>(
             0,
-            (s, r) => s + toDouble(r['total']),
+            (sum, value) => sum + value,
           );
           return RefreshIndicator(
-            onRefresh: () async {
-              setState(() => _future = _load());
-              await _future;
-            },
+            onRefresh: _refresh,
             child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(16),
               children: [
                 Row(
@@ -174,12 +237,27 @@ class _HistoryTabState extends State<_HistoryTab> {
                     ),
                     const SizedBox(width: 12),
                     _SummaryTile(
-                      label: 'Monto entregado',
-                      value: clp(total),
+                      label: missingAmounts > 0
+                          ? 'Total conocido de pedidos'
+                          : 'Total de pedidos',
+                      value:
+                          routes.isNotEmpty && missingAmounts == routes.length
+                          ? '—'
+                          : clp(total),
                       icon: Icons.payments_outlined,
                     ),
                   ],
                 ),
+                if (missingAmounts > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text(
+                      missingAmounts == 1
+                          ? '1 entrega sin monto informado'
+                          : '$missingAmounts entregas sin monto informado',
+                      style: const TextStyle(color: AppColors.muted),
+                    ),
+                  ),
                 const SizedBox(height: 18),
                 if (routes.isEmpty)
                   const IllustratedMessage(
@@ -195,7 +273,7 @@ class _HistoryTabState extends State<_HistoryTab> {
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(18),
+                        borderRadius: BorderRadius.circular(8),
                       ),
                       child: Row(
                         children: [
@@ -217,11 +295,12 @@ class _HistoryTabState extends State<_HistoryTab> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${r['code'] ?? 'Pedido'} · ${r['restaurantName'] ?? ''}',
+                                  _historyCode(r),
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w800,
                                   ),
                                 ),
+                                Text(_historyRestaurant(r)),
                                 Text(
                                   '${r['deliveryAddress'] ?? ''}',
                                   maxLines: 1,
@@ -231,16 +310,25 @@ class _HistoryTabState extends State<_HistoryTab> {
                                     fontSize: 13,
                                   ),
                                 ),
+                                const SizedBox(height: 6),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    _historyTotal(r['total']) == null
+                                        ? 'Monto no informado'
+                                        : clp(_historyTotal(r['total'])),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      color: _historyTotal(r['total']) == null
+                                          ? AppColors.muted
+                                          : AppColors.ink,
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
-                          if (r['total'] != null)
-                            Text(
-                              clp(r['total']),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
                           if (publicOrderId(r['orderId']) != null)
                             IconButton(
                               tooltip: 'Calificar pedido',
@@ -287,12 +375,16 @@ class _SummaryTile extends StatelessWidget {
           children: [
             Icon(icon, color: AppColors.primary),
             const SizedBox(height: 10),
-            Text(
-              value,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 22,
-                fontWeight: FontWeight.w900,
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                value,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
+                ),
               ),
             ),
             Text(
@@ -418,6 +510,11 @@ class _ProfileTab extends StatelessWidget {
               icon: Icons.star_outline,
               label: 'Mis calificaciones',
               onTap: () => Get.to(() => const ReviewsPage()),
+            ),
+            _DarkOption(
+              icon: Icons.support_agent,
+              label: 'Ayuda y soporte',
+              onTap: () => Get.to(() => const SupportPage(role: 'REPARTIDOR')),
             ),
             _DarkOption(
               icon: Icons.person_remove_outlined,

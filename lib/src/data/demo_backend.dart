@@ -39,8 +39,15 @@ class DemoBackend {
 
   /// En demo hay un solo cliente y un solo local por usuario, así que
   /// `view` (client / restaurant) devuelve la misma lista.
-  Future<List<Map<String, dynamic>>> orders({String? view}) =>
-      _delay(_orders.reversed.map(_summary).toList());
+  Future<List<Map<String, dynamic>>> orders({String? view}) {
+    final rows = _orders.reversed.map(_summary).toList();
+    rows.sort(
+      (a, b) => DateTime.parse(
+        '${b['createdAt']}',
+      ).compareTo(DateTime.parse('${a['createdAt']}')),
+    );
+    return _delay(rows);
+  }
 
   Future<Map<String, dynamic>> orderDetail(Object id) {
     final order = _findOrder(id);

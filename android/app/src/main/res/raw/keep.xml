@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Los avisos piden el ícono por nombre: sin esto, la reducción de recursos
+     de la versión release lo elimina. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_flashdrop" />

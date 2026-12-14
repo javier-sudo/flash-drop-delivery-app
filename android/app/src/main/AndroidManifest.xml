@@ -20,6 +20,11 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:usesCleartextTraffic="false">
 
+        <!-- Ícono del aviso fijo del servicio de pedidos (B7). -->
+        <meta-data
+            android:name="com.flashdrop.service.NOTIFICATION_ICON"
+            android:resource="@drawable/ic_stat_flashdrop" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

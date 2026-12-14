@@ -1,4 +1,5 @@
 import 'package:get/get.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:proyecto_app_delivery_gessof/src/models/delivery_destination.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/app_provider.dart';
@@ -117,9 +118,12 @@ class CatalogController extends GetxController {
           .toList();
       products.assignAll(coveredProducts);
       restaurants.assignAll(buildRestaurants(results[1], coveredProducts));
-    } catch (_) {
+    } catch (failure) {
       if (revision == _loadRevision) {
-        error.value = 'No se pudo consultar la cobertura';
+        error.value = AppAlert.fromError(
+          failure,
+          action: AlertAction.quote,
+        ).text;
       }
     } finally {
       if (revision == _loadRevision) loading.value = false;

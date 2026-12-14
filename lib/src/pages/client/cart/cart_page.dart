@@ -10,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:proyecto_app_delivery_gessof/src/controllers/cart_controller.dart';
 import 'package:proyecto_app_delivery_gessof/src/controllers/catalog_controller.dart';
 import 'package:proyecto_app_delivery_gessof/src/models/response_api.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:proyecto_app_delivery_gessof/src/models/delivery_destination.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/client/address/address_selector_page.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/client/home/client_shell_controller.dart';
@@ -93,11 +94,13 @@ class _CartPageState extends State<CartPage> {
       }
       setState(() => _quote = quote);
       return quote;
-    } catch (_) {
+    } catch (error) {
       if (mounted && revision == _quoteRevision) {
         setState(
-          () => _quoteError =
-              'No se pudo cotizar el pedido. Revisa la cobertura y reintenta.',
+          () => _quoteError = AppAlert.fromError(
+            error,
+            action: AlertAction.quote,
+          ).text,
         );
       }
       return null;
@@ -260,12 +263,12 @@ class _CartPageState extends State<CartPage> {
       );
     } catch (e) {
       // Timeout o sin red: el carrito se conserva para reintentar.
-      debugPrint('createOrder falló: $e');
       if (!mounted) return;
       setState(() => _placing = false);
+      final alert = AppAlert.fromError(e, action: AlertAction.createOrder);
       Get.snackbar(
-        'Sin conexión',
-        'No pudimos confirmar el resultado. Revisa Mis pedidos antes de volver a intentarlo.',
+        alert.title,
+        alert.message,
         snackPosition: SnackPosition.BOTTOM,
       );
       return;
@@ -304,9 +307,13 @@ class _CartPageState extends State<CartPage> {
       }
     } else {
       setState(() => _placing = false);
+      final alert = AppAlert.fromResponse(
+        response,
+        action: AlertAction.createOrder,
+      );
       Get.snackbar(
-        'No se pudo crear',
-        response.message ?? 'Intenta nuevamente.',
+        alert.title,
+        alert.message,
         snackPosition: SnackPosition.BOTTOM,
       );
     }

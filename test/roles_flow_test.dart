@@ -54,7 +54,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Rechazar pedido'));
       await tester.pumpAndSettle();
-      expect(find.text('¿Quieres rechazar este pedido?'), findsOneWidget);
+      expect(find.text('Motivo del rechazo'), findsOneWidget);
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sin stock').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Rechazar').last);
       await tester.pumpAndSettle(const Duration(seconds: 2));
       expect(find.text('Nuevos (0)'), findsOneWidget);
@@ -64,12 +68,12 @@ void main() {
       await pumpPage(tester, const RestaurantOrdersListPage(), seed: true);
 
       // Seed: 1 nuevo, 1 preparando, 3 listos, 1 entregado.
-      expect(find.text('Todos (6)'), findsOneWidget);
+      expect(find.text('En curso (5)'), findsOneWidget);
       expect(find.text('Nuevos (1)'), findsOneWidget);
       expect(find.text('Preparando (1)'), findsOneWidget);
       expect(find.text('Listos (3)'), findsOneWidget);
       expect(find.text('En ruta (0)'), findsOneWidget);
-      expect(find.text('Entregados (1)'), findsOneWidget);
+      expect(find.text('Entregados'), findsOneWidget);
       expect(find.text('Camila Torres'), findsOneWidget);
       expect(find.textContaining('hace 3 min'), findsOneWidget);
 
@@ -140,7 +144,13 @@ void main() {
 
         // Asignado: primero se confirma el retiro en el local.
         expect(find.text('Entregar'), findsNothing);
-        await tester.tap(find.byTooltip('Soltar pedido').first);
+        // B8: el ⋮ tiene nombre accesible y Key estable para las pruebas.
+        final semantics = tester.ensureSemantics();
+        await tester.pump();
+        expect(find.bySemanticsLabel('Soltar pedido'), findsWidgets);
+        semantics.dispose();
+        expect(find.byKey(const Key('route_problem_button')), findsWidgets);
+        await tester.tap(find.byKey(const Key('route_problem_button')).first);
         await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(FilledButton, 'Confirmar'));
         await tester.pumpAndSettle();
@@ -317,7 +327,10 @@ void main() {
         deliveryErrorMessage(
           ResponseApi(success: false, statusCode: 422, remainingAttempts: 2),
         ),
-        ('Código incorrecto', 'Intentos restantes: 2.'),
+        (
+          'Código incorrecto',
+          'Comprueba los seis dígitos con el cliente. Intentos restantes: 2.',
+        ),
       );
       final renewed = deliveryErrorMessage(
         ResponseApi(success: false, statusCode: 422, codeRenewed: true),
@@ -332,10 +345,10 @@ void main() {
         deliveryErrorMessage(ResponseApi(success: false, statusCode: 409)).$1,
         'Pedido no disponible',
       );
-      expect(
-        deliveryErrorMessage(ResponseApi(success: false, statusCode: 500)),
-        ('No se pudo actualizar', 'Intenta nuevamente.'),
-      );
+      expect(deliveryErrorMessage(ResponseApi(success: false, statusCode: 500)), (
+        'Servicio temporalmente no disponible',
+        'Actualiza tu ruta antes de reintentar. La solicitud pudo haberse procesado.',
+      ));
     });
   });
 
