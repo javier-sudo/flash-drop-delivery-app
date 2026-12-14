@@ -17,7 +17,12 @@ class StoreCourierApi extends FakeProvider {
   };
 
   @override
-  Future<List<Map<String, dynamic>>> getOrders({String? view}) async => [
+  Future<List<Map<String, dynamic>>> getOrders({
+    String? view,
+    List<String>? statuses,
+    int? page,
+    int? size,
+  }) async => [
     {
       'id': 78,
       'code': 'FD-78',

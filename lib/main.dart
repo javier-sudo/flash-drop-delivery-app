@@ -18,6 +18,7 @@ import 'package:proyecto_app_delivery_gessof/src/services/background_order_sync_
 import 'package:proyecto_app_delivery_gessof/src/services/connection_service.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/local_notifications_service.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/order_watch_service.dart';
+import 'package:proyecto_app_delivery_gessof/src/services/session_expiry.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/session_manager.dart';
 import 'package:proyecto_app_delivery_gessof/src/theme/app_theme.dart';
 import 'package:proyecto_app_delivery_gessof/src/widgets/connection_banner.dart';
@@ -37,6 +38,8 @@ void main() async {
     }
   }
   final hasSession = await SessionManager.instance.restoreSession();
+  // Si el token vence con la app abierta, vuelve al ingreso con aviso (B1).
+  SessionExpiry.listen();
   // Si la app se abrió tocando un aviso, se va al pedido tras el primer frame.
   final launchPayload = hasSession
       ? await LocalNotificationsService.instance.launchPayload()

@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:proyecto_app_delivery_gessof/src/models/api_failure.dart';
 import 'package:proyecto_app_delivery_gessof/src/data/demo_backend.dart';
 import 'package:proyecto_app_delivery_gessof/src/environment/environment.dart';
 import 'package:proyecto_app_delivery_gessof/src/models/response_api.dart';
@@ -22,26 +24,46 @@ class AppProvider {
   Future<http.Response> _send(Future<http.Response> request) async {
     try {
       final response = await request.timeout(timeout);
+      // 401 con sesión: el token venció o fue revocado. Se intenta renovar y,
+      // si no se puede, la app vuelve al ingreso en vez de quedar mostrando
+      // listas vacías (B1).
+      if (response.statusCode == 401) {
+        unawaited(SessionManager.instance.handleUnauthorized());
+      }
       if (response.statusCode >= 200 && response.statusCode < 500) {
         ConnectionService.instance.markOnline();
       } else {
         ConnectionService.instance.markOffline();
       }
       return response;
-    } catch (_) {
+    } on TimeoutException {
       ConnectionService.instance.markOffline();
-      rethrow;
+      throw ApiFailure(ResponseApi(success: false, error: 'TIMEOUT'));
+    } on http.ClientException {
+      ConnectionService.instance.markOffline();
+      throw ApiFailure(ResponseApi(success: false, error: 'NETWORK'));
     }
   }
 
   dynamic _body(http.Response response) {
-    final decoded = jsonDecode(response.body);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception(
-        decoded is Map
-            ? decoded['message'] ?? 'Error HTTP ${response.statusCode}'
-            : 'Error HTTP ${response.statusCode}',
+      throw ApiFailure(apiResponse(response));
+    }
+    if (response.statusCode == 204) return <String, dynamic>{};
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } on FormatException {
+      throw ApiFailure(
+        ResponseApi(
+          success: false,
+          error: 'INVALID_RESPONSE',
+          statusCode: response.statusCode,
+        ),
       );
+    }
+    if (decoded is Map && decoded['success'] == false) {
+      throw ApiFailure(apiResponse(response));
     }
     return decoded is Map<String, dynamic> && decoded.containsKey('data')
         ? decoded['data']
@@ -90,14 +112,37 @@ class AppProvider {
   }
 
   /// [view] acota los pedidos al rol: `client` o `restaurant`.
-  Future<List<Map<String, dynamic>>> getOrders({String? view}) async {
-    if (_isDemo) return _demo.orders(view: view);
+  Future<List<Map<String, dynamic>>> getOrders({
+    String? view,
+    List<String>? statuses,
+    int? page,
+    int? size,
+  }) async {
+    if ((page != null && (page < 0 || size == null)) ||
+        (size != null && (size < 1 || size > 100))) {
+      throw const FormatException('Página o tamaño de listado inválidos.');
+    }
+    if (_isDemo) {
+      var rows = await _demo.orders(view: view);
+      if (statuses != null && statuses.isNotEmpty) {
+        rows = rows.where((r) => statuses.contains(r['status'])).toList();
+      }
+      if (size != null) {
+        rows = rows.skip((page ?? 0) * size).take(size).toList();
+      }
+      return rows;
+    }
     // Orders currently exposes user_id as UUID, while Auth emits a numeric
     // userId. The authenticated identity is already carried by the JWT, so
     // avoid sending an incompatible query parameter from the mobile client.
-    final uri = Uri.parse(
-      '$_base/api/orders',
-    ).replace(queryParameters: view == null ? null : {'view': view});
+    final uri = Uri.parse('$_base/api/orders').replace(
+      queryParameters: {
+        if (view != null) 'view': view,
+        if (statuses != null && statuses.isNotEmpty)
+          'status': statuses.join(','),
+        if (size != null) ...{'size': '$size', 'page': '${page ?? 0}'},
+      },
+    );
     final res = await _send(http.get(uri, headers: await _headers));
     return List<Map<String, dynamic>>.from(_body(res) ?? []);
   }
@@ -220,12 +265,12 @@ class AppProvider {
   }
 
   Future<String> uploadMyProductImage(XFile file) async {
-    if (await file.length() > 5 * 1024 * 1024) {
-      throw const FormatException('La imagen debe pesar como máximo 5 MB.');
+    if (await file.length() > 2 * 1024 * 1024) {
+      throw const FormatException('La imagen debe pesar como máximo 2 MB.');
     }
     final bytes = await file.readAsBytes();
-    if (bytes.isEmpty || bytes.length > 5 * 1024 * 1024) {
-      throw const FormatException('La imagen debe pesar como máximo 5 MB.');
+    if (bytes.isEmpty || bytes.length > 2 * 1024 * 1024) {
+      throw const FormatException('La imagen debe pesar entre 1 byte y 2 MB.');
     }
     final String mime;
     if (bytes.length >= 3 &&
@@ -432,6 +477,94 @@ class AppProvider {
     return _response(res);
   }
 
+  Future<ResponseApi> rejectOrder(
+    Object orderId, {
+    required String reasonCode,
+    String? reasonText,
+  }) async {
+    if (_isDemo) return _demo.updateStatus(orderId, 'Rechazado');
+    final response = await _send(
+      http.put(
+        Uri.parse('$_base/api/orders/$orderId/status'),
+        headers: await _headers,
+        body: jsonEncode({
+          'status': 'Rechazado',
+          'reasonCode': reasonCode,
+          if (reasonText != null && reasonText.trim().isNotEmpty)
+            'reasonText': reasonText.trim(),
+        }),
+      ),
+    );
+    return _response(response);
+  }
+
+  Future<List<Map<String, dynamic>>> getSupportTickets({
+    int page = 0,
+    int size = 20,
+  }) async {
+    _requireLiveSupport();
+    if (page < 0 || size < 1 || size > 50) {
+      throw const FormatException('Página de reportes inválida.');
+    }
+    final uri = Uri.parse(
+      '$_base/api/support/tickets',
+    ).replace(queryParameters: {'page': '$page', 'size': '$size'});
+    final response = await _send(http.get(uri, headers: await _headers));
+    return List<Map<String, dynamic>>.from(_body(response));
+  }
+
+  Future<Map<String, dynamic>> getSupportTicket(int id) async {
+    _requireLiveSupport();
+    return _jsonRequest('GET', '/api/support/tickets/$id');
+  }
+
+  Future<Map<String, dynamic>> createSupportTicket({
+    required String role,
+    required String category,
+    required String description,
+    required String idempotencyKey,
+    Object? orderId,
+  }) async {
+    _requireLiveSupport();
+    final response = await _send(
+      http.post(
+        Uri.parse('$_base/api/support/tickets'),
+        headers: {...await _headers, 'Idempotency-Key': idempotencyKey},
+        body: jsonEncode({
+          'as': role,
+          'category': category,
+          'description': description.trim(),
+          if (orderId != null) 'orderId': '$orderId',
+        }),
+      ),
+    );
+    return Map<String, dynamic>.from(_body(response));
+  }
+
+  Future<Map<String, dynamic>> replySupportTicket(
+    int id,
+    String message,
+  ) async {
+    _requireLiveSupport();
+    return _jsonRequest(
+      'POST',
+      '/api/support/tickets/$id/messages',
+      body: {'body': message.trim()},
+    );
+  }
+
+  void _requireLiveSupport() {
+    if (_isDemo) {
+      throw ApiFailure(
+        ResponseApi(
+          success: false,
+          statusCode: 503,
+          message: 'Soporte no disponible en modo demostración.',
+        ),
+      );
+    }
+  }
+
   Future<Map<String, dynamic>> _jsonRequest(
     String method,
     String path, {
@@ -627,30 +760,5 @@ class AppProvider {
     return _response(res);
   }
 
-  ResponseApi _response(http.Response response) {
-    try {
-      final decoded = jsonDecode(response.body);
-      final body = decoded is Map<String, dynamic>
-          ? decoded
-          : <String, dynamic>{};
-      return ResponseApi(
-        success:
-            response.statusCode >= 200 &&
-            response.statusCode < 300 &&
-            body['success'] != false,
-        message: body['message']?.toString(),
-        data: body['data'],
-        statusCode: response.statusCode,
-        error: (body['code'] ?? body['error'])?.toString(),
-        remainingAttempts: (body['remainingAttempts'] as num?)?.toInt(),
-        codeRenewed: body['codeRenewed'] as bool?,
-      );
-    } catch (_) {
-      return ResponseApi(
-        success: false,
-        message: 'Respuesta invalida del servidor',
-        statusCode: response.statusCode,
-      );
-    }
-  }
+  ResponseApi _response(http.Response response) => apiResponse(response);
 }

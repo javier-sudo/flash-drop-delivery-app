@@ -32,6 +32,14 @@ class OrderWatchService {
   static bool get isSupported =>
       LocalNotificationsService.isSupported && !Environment.useDemoMode;
 
+  static ForegroundTaskOptions get taskOptions => ForegroundTaskOptions(
+    eventAction: ForegroundTaskEventAction.repeat(interval.inMilliseconds),
+    autoRunOnBoot: true,
+    autoRunOnMyPackageReplaced: true,
+    allowWakeLock: true,
+    stopWithTask: false,
+  );
+
   /// Se llama una vez en `main`, antes de `runApp`.
   static void init() {
     if (!isSupported || _initialized) return;
@@ -50,14 +58,7 @@ class OrderWatchService {
         iosNotificationOptions: const IOSNotificationOptions(
           showNotification: false,
         ),
-        foregroundTaskOptions: ForegroundTaskOptions(
-          eventAction: ForegroundTaskEventAction.repeat(
-            interval.inMilliseconds,
-          ),
-          allowWakeLock: true,
-          // Si la persona cierra la app desde recientes, se sigue avisando.
-          stopWithTask: false,
-        ),
+        foregroundTaskOptions: taskOptions,
       );
       _initialized = true;
     } catch (e) {
@@ -113,6 +114,8 @@ class OrderWatchService {
       final text = notificationFor(mode);
       final result = running
           ? await FlutterForegroundTask.updateService(
+              foregroundTaskOptions: taskOptions,
+              notificationIcon: _notificationIcon,
               notificationTitle: text.title,
               notificationText: text.body,
               notificationInitialRoute: text.route,
@@ -124,6 +127,7 @@ class OrderWatchService {
               notificationText: text.body,
               notificationInitialRoute: text.route,
               callback: orderWatchCallback,
+              notificationIcon: _notificationIcon,
             );
       if (result is ServiceRequestFailure) {
         debugPrint(
@@ -134,6 +138,10 @@ class OrderWatchService {
       debugPrint('No se pudo actualizar el servicio de pedidos: $e');
     }
   }
+
+  static const _notificationIcon = NotificationIcon(
+    metaDataName: 'com.flashdrop.service.NOTIFICATION_ICON',
+  );
 
   static Future<void> stop() async {
     if (!_initialized) return;
@@ -173,7 +181,25 @@ void orderWatchCallback() {
 /// Lo que hace el servicio en su isolate: la misma consulta que el sondeo de
 /// segundo plano, pero cada 30 segundos.
 class OrderWatchTaskHandler extends TaskHandler {
+  OrderWatchTaskHandler({
+    this.readMode = OrderWatchService.currentMode,
+    this.sync = BackgroundOrderSyncService.sync,
+    this.stop = _stopService,
+  });
+
+  final Future<WatchMode> Function() readMode;
+  final Future<bool> Function() sync;
+  final Future<void> Function() stop;
+
+  static Future<void> _stopService() async {
+    final result = await FlutterForegroundTask.stopService();
+    if (result is ServiceRequestFailure) {
+      throw result.error;
+    }
+  }
+
   bool _busy = false;
+  bool _stopped = false;
   int _ticks = 0;
 
   @override
@@ -196,16 +222,23 @@ class OrderWatchTaskHandler extends TaskHandler {
 
   Future<void> _tick() async {
     // Si una consulta tarda más que el intervalo, no se encima otra.
-    if (_busy) return;
+    if (_busy || _stopped) return;
     _busy = true;
     try {
-      await BackgroundOrderSyncService.sync();
-      _ticks++;
       if (_ticks % OrderWatchService.recheckEveryTicks == 0 &&
-          await OrderWatchService.currentMode() == WatchMode.none) {
+          await readMode() == WatchMode.none) {
         // Sesión cerrada, "No disponible" o local cerrado desde la web.
-        await FlutterForegroundTask.stopService();
+        await stop();
+        _stopped = true;
+        return;
       }
+      await sync();
+      if (BackgroundOrderSyncService.sessionExpired) {
+        await stop();
+        _stopped = true;
+        return;
+      }
+      _ticks++;
     } catch (e) {
       debugPrint('Consulta del servicio de pedidos falló: $e');
     } finally {

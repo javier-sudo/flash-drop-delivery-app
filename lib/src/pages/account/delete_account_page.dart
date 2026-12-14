@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:get/get.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/home/home_controller.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/app_provider.dart';
@@ -75,15 +76,20 @@ class _DeleteAccountPageState extends State<DeleteAccountPage> {
         _ => switch (response.statusCode) {
           429 => 'Demasiados intentos. Espera unos minutos.',
           503 => 'No pudimos verificar tus pedidos. Intenta más tarde.',
-          _ => 'No se pudo procesar la solicitud. Intenta nuevamente.',
+          _ => AppAlert.fromResponse(
+            response,
+            action: AlertAction.deleteAccount,
+          ).text,
         },
       };
       setState(() => error = text);
-    } catch (_) {
+    } catch (failure) {
       if (mounted) {
         setState(
-          () => error =
-              'No se pudo confirmar la solicitud. Antes de reintentar, intenta iniciar sesión de nuevo.',
+          () => error = AppAlert.fromError(
+            failure,
+            action: AlertAction.deleteAccount,
+          ).text,
         );
       }
     } finally {

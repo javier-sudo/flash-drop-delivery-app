@@ -7,6 +7,7 @@ import 'package:get_storage/get_storage.dart';
 import 'package:proyecto_app_delivery_gessof/src/environment/environment.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/users_provider.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/delivery_address_store.dart';
+import 'package:proyecto_app_delivery_gessof/src/services/notifications/notice_store.dart';
 
 /// Sesión del usuario: el perfil queda en GetStorage y los tokens en
 /// almacenamiento seguro. Renueva el access token antes de que venza.
@@ -38,6 +39,13 @@ class SessionManager {
   );
   UsersProvider? _usersProvider;
   Future<String?>? _refreshing;
+  final _expired = StreamController<void>.broadcast();
+  bool _expiryNotified = false;
+  Future<void>? _expiring;
+
+  /// Avisa cuando la sesión venció y no se pudo renovar. La app escucha este
+  /// evento para detener el servicio de pedidos y volver al ingreso (B1).
+  Stream<void> get onExpired => _expired.stream;
 
   UsersProvider get _users => _usersProvider ??= UsersProvider();
 
@@ -79,6 +87,7 @@ class SessionManager {
         refreshToken.isEmpty) {
       throw const FormatException('La respuesta de sesión no contiene tokens');
     }
+    await _expiring;
 
     final user = Map<String, dynamic>.from(payload)
       ..remove('accessToken')
@@ -95,6 +104,13 @@ class SessionManager {
     await _secureStorage.write(key: _accessTokenKey, value: accessToken);
     await _secureStorage.write(key: _refreshTokenKey, value: refreshToken);
     await _storage.remove('token');
+    _expiryNotified = false;
+    // Una sesión nueva puede volver a recibir el aviso de sesión vencida.
+    try {
+      await NoticeStore.instance.remove(sessionExpiredNoticeKey);
+    } catch (e) {
+      debugPrint('No se pudo restablecer el aviso de sesión vencida: $e');
+    }
     try {
       await DeliveryAddressStore.instance.restoreCurrent();
     } catch (_) {
@@ -119,6 +135,44 @@ class SessionManager {
       _secureStorage.delete(key: _accessTokenKey),
       _secureStorage.delete(key: _refreshTokenKey),
     ]);
+  }
+
+  /// Clave de [NoticeStore] que marca que ya se avisó la sesión vencida.
+  static const sessionExpiredNoticeKey = 'session_expired';
+
+  Future<bool> get hasRefreshToken async =>
+      (await _secureStorage.read(key: _refreshTokenKey))?.isNotEmpty == true;
+
+  Future<void> expireSession() {
+    if (_expiryNotified) return Future.value();
+    return _expiring ??= _expireSession().whenComplete(() => _expiring = null);
+  }
+
+  Future<void> _expireSession() async {
+    await clearSession();
+    _expiryNotified = true;
+    _expired.add(null);
+  }
+
+  /// El servidor respondió 401 a una llamada con sesión. Intenta renovar el
+  /// token una vez; si no se puede, cierra la sesión y emite [onExpired].
+  /// Devuelve true si quedó un token válido para reintentar.
+  Future<bool> handleUnauthorized() async {
+    if (Environment.useDemoMode) return false;
+    try {
+      if (!await hasRefreshToken) {
+        // Another isolate may have cleared the shared tokens already.
+        if (_storage.read('user') is Map) await expireSession();
+        return false;
+      }
+      final refreshed = await _refresh();
+      if (refreshed != null) return true;
+      if (!await hasRefreshToken) await expireSession();
+      return false;
+    } catch (e) {
+      debugPrint('No se pudo comprobar la sesión: $e');
+      return false;
+    }
   }
 
   Future<String?> accessToken({bool forceRefresh = false}) async {
@@ -207,7 +261,7 @@ class SessionManager {
       if (current != null && current.isNotEmpty && current != refreshToken) {
         return _secureStorage.read(key: _accessTokenKey);
       }
-      await clearSession();
+      await expireSession();
     }
     return null;
   }

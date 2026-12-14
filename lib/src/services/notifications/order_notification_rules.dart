@@ -100,8 +100,10 @@ class OrderNotificationRules {
     final seeded = previous != null;
     final statuses = _stringMap(previous?['statuses']);
     final codes = _stringMap(previous?['codes']);
+    final assignments = _stringMap(previous?['assignments']);
     final nextStatuses = <String, String>{};
     final nextCodes = <String, String>{};
+    final nextAssignments = <String, String>{};
     final show = <OrderNotice>[];
 
     for (final order in orders) {
@@ -109,6 +111,8 @@ class OrderNotificationRules {
       final status = _status(order);
       if (id.isEmpty || status.isEmpty) continue;
       nextStatuses[id] = status;
+      final courier = assignedCourierId(order) ?? '';
+      nextAssignments[id] = courier;
 
       final code = '${order['deliveryCode'] ?? ''}'.trim();
       if (code.isNotEmpty) nextCodes[id] = _fingerprint(code);
@@ -118,6 +122,26 @@ class OrderNotificationRules {
       if (before != null && before != status) {
         final notice = _clientStatusNotice(id, order, before, status);
         if (notice != null) show.add(notice);
+      }
+      final beforeCourier = assignments[id];
+      if (before != null &&
+          !_isFinal(before) &&
+          !_isFinal(status) &&
+          status.toLowerCase().contains('listo') &&
+          beforeCourier != null &&
+          courier.isNotEmpty &&
+          courier != beforeCourier) {
+        show.add(
+          OrderNotice(
+            id: _noticeId('client:$id:courier'),
+            channel: NoticeChannel.myOrders,
+            title: 'Tu pedido tiene repartidor',
+            body:
+                'Un repartidor tomó tu pedido ${_label(order)} para retirarlo.',
+            route: _routeClient,
+            orderId: id,
+          ),
+        );
       }
 
       // Al 3.er código errado el backend lo renueva sin cambiar el estado.
@@ -142,7 +166,11 @@ class OrderNotificationRules {
 
     return NoticeBatch(
       show: show,
-      state: {'statuses': nextStatuses, 'codes': nextCodes},
+      state: {
+        'statuses': nextStatuses,
+        'codes': nextCodes,
+        'assignments': nextAssignments,
+      },
     );
   }
 
@@ -165,6 +193,9 @@ class OrderNotificationRules {
       title = 'Pedido $label';
       body = 'Están preparando tu pedido.';
       priority = NoticePriority.silent;
+    } else if (s.contains('listo') && s.contains('retiro')) {
+      title = 'Tu pedido está listo';
+      body = 'El comercio terminó de preparar tu pedido $label.';
     } else if (_isOnTheWay(status)) {
       // Retirado y En camino son la misma noticia para el cliente.
       if (_isOnTheWay(before)) return null;
@@ -186,10 +217,14 @@ class OrderNotificationRules {
       priority = NoticePriority.high;
     } else if (s.contains('cancelado')) {
       title = 'Pedido $label cancelado';
-      body = 'Revisa el detalle en la app.';
+      body = order['cancelReason'] == 'NO_STORE_RESPONSE'
+          ? 'El comercio no aceptó a tiempo. Revisa el pedido y el estado de devolución.'
+          : order['cancelReason'] == 'PAGO_VENCIDO'
+          ? 'El plazo de pago terminó. Revisa el detalle en la app.'
+          : 'Revisa el detalle en la app.';
       priority = NoticePriority.high;
     }
-    // "Listo para retiro" y "Pendiente de pago" no cambian nada para el cliente.
+    // Pending payment alone is not evidence of a successful payment.
     if (title == null || body == null) return null;
 
     return OrderNotice(
@@ -267,10 +302,61 @@ class OrderNotificationRules {
               beforeCourier.isNotEmpty &&
               courier.isEmpty)) {
         cancel.add(courierNoticeId);
+        if (!_isFinal(status) &&
+            before != null &&
+            !_isFinal(before) &&
+            beforeCourier != null &&
+            beforeCourier.isNotEmpty &&
+            courier.isEmpty &&
+            s.contains('listo')) {
+          show.add(
+            OrderNotice(
+              id: _noticeId('store:$id:released'),
+              channel: NoticeChannel.newOrders,
+              priority: NoticePriority.high,
+              title: 'Repartidor liberó ${_label(order)}',
+              body:
+                  'El pedido vuelve a estar disponible para otro repartidor. Consérvalo en el local.',
+              route: _routeStore,
+              orderId: id,
+            ),
+          );
+        }
       }
 
-      // F7 activates paid orders directly in Preparando, including orders
-      // that were already seen while payment was still pending.
+      if (before != null &&
+          before != status &&
+          !_isFinal(before) &&
+          courier.isNotEmpty &&
+          courier == beforeCourier &&
+          _isOnTheWay(status) &&
+          !_isOnTheWay(before)) {
+        show.add(
+          OrderNotice(
+            id: _noticeId('store:$id:picked-up'),
+            channel: NoticeChannel.newOrders,
+            title: 'Pedido ${_label(order)} retirado',
+            body:
+                'El repartidor registró el retiro. El pedido va hacia el cliente.',
+            route: _routeStore,
+            orderId: id,
+          ),
+        );
+      }
+      if (before != null && !_isFinal(before) && s.contains('entregado')) {
+        show.add(
+          OrderNotice(
+            id: _noticeId('store:$id:delivered'),
+            channel: NoticeChannel.newOrders,
+            title: 'Pedido ${_label(order)} entregado',
+            body: 'La entrega quedó confirmada.',
+            route: _routeStore,
+            orderId: id,
+          ),
+        );
+      }
+
+      // Accept both backend versions without skipping manual store acceptance.
       if (needsPreparation && (before == null || wasUnpaid)) {
         show.add(
           OrderNotice(
@@ -423,8 +509,10 @@ class OrderNotificationRules {
       final before = statuses[id];
       if (!seeded || before == null || before == status) continue;
       final s = status.toLowerCase();
+      // Solo si el pedido era suyo (asignado, retirado o en camino): un
+      // pedido que solo vio en disponibles no le concierne (B6).
       if ((s.contains('cancelado') || s.contains('rechazado')) &&
-          !_isFinal(before)) {
+          _wasTakenByCourier(before)) {
         show.add(
           OrderNotice(
             id: _noticeId('courier:$id:cancel'),
@@ -466,6 +554,11 @@ class OrderNotificationRules {
   static bool _isOnTheWay(String status) {
     final s = status.toLowerCase();
     return s.contains('retirado') || s.contains('camino');
+  }
+
+  static bool _wasTakenByCourier(String status) {
+    final s = status.toLowerCase();
+    return s.contains('asignado') || _isOnTheWay(s);
   }
 
   static bool _isFinal(String status) {

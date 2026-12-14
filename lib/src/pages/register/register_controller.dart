@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:get/get.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:proyecto_app_delivery_gessof/src/data/demo_data.dart';
@@ -76,14 +77,15 @@ class RegisterController extends GetxController {
           'Cuenta creada correctamente. Ahora inicia sesion.',
         );
       } else {
-        Get.snackbar(
-          'Registro fallido',
-          registerResp.message ?? 'No se pudo registrar',
+        final alert = AppAlert.fromResponse(
+          registerResp,
+          action: AlertAction.register,
         );
+        Get.snackbar(alert.title, alert.message);
       }
     } catch (e) {
-      debugPrint('Registro fallido: $e');
-      Get.snackbar('Error', 'No se pudo crear la cuenta. Intenta nuevamente.');
+      final alert = AppAlert.fromError(e, action: AlertAction.register);
+      Get.snackbar(alert.title, alert.message);
     } finally {
       isLoading.value = false;
     }

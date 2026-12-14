@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/app_provider.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/format.dart';
 
@@ -38,9 +39,9 @@ class _SalesSummaryPageState extends State<SalesSummaryPage> {
         selectedRange,
       );
       if (mounted && id == requestId) setState(() => summary = result);
-    } catch (_) {
+    } catch (failure) {
       if (mounted && id == requestId) {
-        setState(() => error = 'No se pudo cargar el resumen de ventas.');
+        setState(() => error = AppAlert.fromError(failure).text);
       }
     } finally {
       if (mounted && id == requestId) setState(() => loading = false);

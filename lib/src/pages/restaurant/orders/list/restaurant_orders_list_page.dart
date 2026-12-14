@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:proyecto_app_delivery_gessof/src/pages/account/support_page.dart';
+import 'package:proyecto_app_delivery_gessof/src/widgets/order_rejection_dialog.dart';
 
 import 'package:flutter/material.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/account/profile_page.dart';
@@ -9,6 +11,7 @@ import 'package:proyecto_app_delivery_gessof/src/pages/account/delete_account_pa
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:proyecto_app_delivery_gessof/src/models/response_api.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:proyecto_app_delivery_gessof/src/models/user.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/home/home_controller.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/restaurant/store_settings_page.dart';
@@ -19,13 +22,13 @@ import 'package:proyecto_app_delivery_gessof/src/services/order_watch_service.da
 import 'package:proyecto_app_delivery_gessof/src/theme/app_theme.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/format.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/delivery_assignment.dart';
-import 'package:proyecto_app_delivery_gessof/src/utils/order_status.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/public_order_id.dart';
 import 'package:proyecto_app_delivery_gessof/src/widgets/ui/illustration.dart';
+import 'package:proyecto_app_delivery_gessof/src/widgets/merchant_notification_warning.dart';
 
 /// Filtros del panel del local. Cada pedido cae en uno (salvo `all`).
 enum RestaurantTab {
-  all('Todos'),
+  all('En curso'),
   awaitingPayment('Sin pagar'),
   incoming('Nuevos'),
   preparing('Preparando'),
@@ -138,6 +141,83 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
   String? errorMessage;
   RestaurantTab tab = RestaurantTab.all;
   final Set<Object> _updating = {};
+  List<Map<String, dynamic>> _history = [];
+  int _historyPage = 0;
+  int _historyRevision = 0;
+  bool _historyLoading = false;
+  bool _historyMore = false;
+  bool _historyRetryReset = true;
+  String? _historyError;
+  bool _loadingActive = false;
+  static const _activeStatuses = [
+    'Nuevo pedido',
+    'Preparando',
+    'Listo para retiro',
+    'Retirado',
+  ];
+  bool get _isHistory => const [
+    RestaurantTab.awaitingPayment,
+    RestaurantTab.delivered,
+    RestaurantTab.closed,
+  ].contains(tab);
+
+  Future<void> _selectTab(RestaurantTab value) async {
+    _historyRevision++;
+    setState(() {
+      tab = value;
+      _history = [];
+      _historyError = null;
+      _historyMore = false;
+      _historyLoading = false;
+    });
+    if (_isHistory) await _loadHistory(reset: true);
+  }
+
+  Future<void> _loadHistory({bool reset = false}) async {
+    if (!_isHistory || (!reset && _historyLoading)) return;
+    _historyRetryReset = reset;
+    final revision = reset ? ++_historyRevision : _historyRevision;
+    final page = reset ? 0 : _historyPage;
+    final statuses = switch (tab) {
+      RestaurantTab.awaitingPayment => ['Pendiente de pago'],
+      RestaurantTab.delivered => ['Entregado'],
+      _ => ['Cancelado', 'Rechazado'],
+    };
+    setState(() {
+      _historyLoading = true;
+      _historyError = null;
+    });
+    try {
+      final rows = await appProvider.getOrders(
+        view: 'restaurant',
+        statuses: statuses,
+        page: page,
+        size: 30,
+      );
+      if (!mounted || revision != _historyRevision) return;
+      setState(() {
+        if (reset) _history = [];
+        final ids = _history.map((o) => o['id']).toSet();
+        _history.addAll(rows.where((o) => ids.add(o['id'])));
+        _historyPage = page + 1;
+        _historyMore = rows.length == 30;
+      });
+    } catch (error) {
+      if (mounted && revision == _historyRevision) {
+        setState(() => _historyError = AppAlert.fromError(error).text);
+      }
+    } finally {
+      if (mounted && revision == _historyRevision) {
+        setState(() => _historyLoading = false);
+      }
+    }
+  }
+
+  Future<void> _refresh() async {
+    await _loadOrders();
+    if (mounted && _isHistory) await _loadHistory(reset: true);
+  }
+
   Timer? _refreshTimer;
   Map<String, dynamic>? _store;
 
@@ -188,6 +268,8 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
   }
 
   Future<void> _loadOrders({bool silent = false}) async {
+    if (_loadingActive) return;
+    _loadingActive = true;
     if (!silent) {
       setState(() {
         loading = true;
@@ -195,31 +277,57 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
       });
     }
     try {
-      final data = await appProvider.getOrders(view: 'restaurant');
+      final data = await appProvider.getOrders(
+        view: 'restaurant',
+        statuses: _activeStatuses,
+      );
+      final observed = [...data];
+      final ids = data.map((o) => o['id']).toSet();
+      // A disappearing active order may have been cancelled or delivered.
+      // Read only those transitions, without downloading the entire history.
+      for (final before in orders.where((o) => !ids.contains(o['id']))) {
+        try {
+          observed.add(await appProvider.getOrderDetail(before['id']));
+        } catch (_) {
+          debugPrint(
+            'No se pudo actualizar una transición de pedido; se revisará en el próximo sondeo.',
+          );
+        }
+      }
       // Avisa de pedidos nuevos y cambios solo en las recargas automáticas.
       await LocalNotificationsService.instance.observeStore(
-        data,
+        observed,
         notify: silent,
+        partial: true,
       );
-      data.sort((a, b) => orderTime(b).compareTo(orderTime(a)));
       if (!mounted) return;
       setState(() {
         orders = data;
         loading = false;
         errorMessage = null;
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted || silent) return;
       setState(() {
         loading = false;
-        errorMessage = 'No se pudieron cargar los pedidos';
+        errorMessage = AppAlert.fromError(error).text;
       });
+    } finally {
+      _loadingActive = false;
     }
   }
 
   List<Map<String, dynamic>> _ordersIn(RestaurantTab t) =>
       t == RestaurantTab.all
       ? orders
+      : const [
+          RestaurantTab.awaitingPayment,
+          RestaurantTab.delivered,
+          RestaurantTab.closed,
+        ].contains(t)
+      ? _history
+            .where((o) => RestaurantOrderStatus.of('${o['status']}').tab == t)
+            .toList()
       : orders
             .where((o) => RestaurantOrderStatus.of('${o['status']}').tab == t)
             .toList();
@@ -229,19 +337,38 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
 
   Future<void> _changeStatus(Object id, String status) async {
     if (_updating.contains(id)) return;
+    final reason = status == 'Rechazado'
+        ? await showDialog<OrderRejection>(
+            context: context,
+            builder: (_) => const OrderRejectionDialog(),
+          )
+        : null;
+    if (!mounted || (status == 'Rechazado' && reason == null)) return;
     setState(() => _updating.add(id));
     final ResponseApi response;
+    final action = switch (status) {
+      'Preparando' => AlertAction.accept,
+      'Rechazado' => AlertAction.reject,
+      _ => AlertAction.ready,
+    };
     try {
-      response = await appProvider.updateOrderStatus(id, status);
+      response = reason == null
+          ? await appProvider.updateOrderStatus(id, status)
+          : await appProvider.rejectOrder(
+              id,
+              reasonCode: reason.code,
+              reasonText: reason.text,
+            );
     } catch (e) {
-      debugPrint('updateOrderStatus falló: $e');
       if (!mounted) return;
       setState(() => _updating.remove(id));
+      final alert = AppAlert.fromError(e, action: action);
       Get.snackbar(
-        'Sin conexión',
-        'No se pudo actualizar el pedido. Intenta nuevamente.',
+        alert.title,
+        alert.message,
         snackPosition: SnackPosition.BOTTOM,
       );
+      await _loadOrders(silent: true);
       return;
     }
     if (!mounted) return;
@@ -254,9 +381,10 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
       );
       await _loadOrders(silent: true);
     } else {
+      final alert = AppAlert.fromResponse(response, action: action);
       Get.snackbar(
-        'No se pudo actualizar',
-        response.message ?? 'Intenta nuevamente.',
+        alert.title,
+        alert.message,
         snackPosition: SnackPosition.BOTTOM,
       );
       await _loadOrders(silent: true);
@@ -296,6 +424,10 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
                 Get.to(() => const AccountProfilePage());
               } else if (value == 'reviews') {
                 Get.to(() => const ReviewsPage());
+              } else if (value == 'support') {
+                Get.to(
+                  () => SupportPage(role: 'RESTAURANTE', provider: appProvider),
+                );
               } else if (value == 'delete') {
                 Get.to(() => const DeleteAccountPage());
               }
@@ -311,6 +443,7 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
               ),
               PopupMenuItem(value: 'products', child: Text('Mis productos')),
               PopupMenuItem(value: 'sales', child: Text('Ventas')),
+              PopupMenuItem(value: 'support', child: Text('Ayuda y soporte')),
               PopupMenuItem(
                 value: 'availability',
                 child: Text('Disponibilidad y horarios'),
@@ -325,7 +458,7 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
           ),
           IconButton(
             tooltip: 'Actualizar pedidos',
-            onPressed: _loadOrders,
+            onPressed: _refresh,
             icon: const Icon(Icons.refresh),
           ),
           if (hasMultipleRoles)
@@ -341,7 +474,14 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
           ),
         ],
       ),
-      body: _body(restaurantName),
+      body: Column(
+        children: [
+          MerchantNotificationWarning(
+            expectService: _store?['acceptingOrders'] == true,
+          ),
+          Expanded(child: _body(restaurantName)),
+        ],
+      ),
     );
   }
 
@@ -352,7 +492,7 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
     }
     final visible = _ordersIn(tab);
     return RefreshIndicator(
-      onRefresh: _loadOrders,
+      onRefresh: _refresh,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
         children: [
@@ -369,10 +509,12 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
             counts: {
               for (final t in RestaurantTab.values) t: _ordersIn(t).length,
             },
-            onChanged: (t) => setState(() => tab = t),
+            onChanged: _selectTab,
           ),
           const SizedBox(height: 14),
-          if (visible.isEmpty)
+          if (_isHistory && _historyLoading && _history.isEmpty)
+            const LinearProgressIndicator(),
+          if (visible.isEmpty && !_historyLoading && _historyError == null)
             _EmptyOrders(tab: tab)
           else
             for (final order in visible)
@@ -383,6 +525,31 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
                 onAction: (status) =>
                     _changeStatus(order['id'] as Object, status),
               ),
+          if (_isHistory && _historyLoading && _history.isNotEmpty)
+            const LinearProgressIndicator(),
+          if (_isHistory && _historyError != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Column(
+                children: [
+                  Text(_historyError!),
+                  TextButton.icon(
+                    onPressed: () => _loadHistory(reset: _historyRetryReset),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Reintentar'),
+                  ),
+                ],
+              ),
+            ),
+          if (_isHistory &&
+              _historyMore &&
+              !_historyLoading &&
+              _historyError == null)
+            TextButton.icon(
+              onPressed: _loadHistory,
+              icon: const Icon(Icons.expand_more),
+              label: const Text('Cargar más'),
+            ),
         ],
       ),
     );
@@ -412,6 +579,16 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
               }
               return _OrderDetail(
                 order: snapshot.data!,
+                onSupport: () {
+                  Navigator.pop(sheetContext);
+                  Get.to(
+                    () => SupportPage(
+                      role: 'RESTAURANTE',
+                      orderId: summary['id'],
+                      provider: appProvider,
+                    ),
+                  );
+                },
                 onStatusChanged: (status) async {
                   Navigator.pop(sheetContext);
                   await _changeStatus(summary['id'] as Object, status);
@@ -599,7 +776,13 @@ class _TabSwitcher extends StatelessWidget {
                   ),
                   alignment: Alignment.center,
                   child: Text(
-                    '${t.label} (${counts[t] ?? 0})',
+                    const [
+                          RestaurantTab.awaitingPayment,
+                          RestaurantTab.delivered,
+                          RestaurantTab.closed,
+                        ].contains(t)
+                        ? t.label
+                        : '${t.label} (${counts[t] ?? 0})',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -823,8 +1006,13 @@ class _StatusPill extends StatelessWidget {
 class _OrderDetail extends StatelessWidget {
   final Map<String, dynamic> order;
   final Future<void> Function(String status) onStatusChanged;
+  final VoidCallback onSupport;
 
-  const _OrderDetail({required this.order, required this.onStatusChanged});
+  const _OrderDetail({
+    required this.order,
+    required this.onStatusChanged,
+    required this.onSupport,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -982,6 +1170,11 @@ class _OrderDetail extends StatelessWidget {
                         strong: true,
                       ),
                       const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: onSupport,
+                        icon: const Icon(Icons.support_agent),
+                        label: const Text('Ayuda con este pedido'),
+                      ),
                       Row(
                         children: [
                           const Icon(
@@ -1027,24 +1220,7 @@ class _OrderDetail extends StatelessWidget {
                 icon: const Icon(Icons.cancel_outlined),
                 label: const Text('Rechazar pedido'),
                 onPressed: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (dialogContext) => AlertDialog(
-                      title: const Text('Rechazar pedido'),
-                      content: const Text('¿Quieres rechazar este pedido?'),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(dialogContext, false),
-                          child: const Text('Volver'),
-                        ),
-                        TextButton(
-                          onPressed: () => Navigator.pop(dialogContext, true),
-                          child: const Text('Rechazar'),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (confirmed == true) await onStatusChanged('Rechazado');
+                  await onStatusChanged('Rechazado');
                 },
               ),
             ),

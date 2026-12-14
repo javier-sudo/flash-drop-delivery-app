@@ -1,8 +1,10 @@
 import 'dart:async';
-import 'package:proyecto_app_delivery_gessof/src/environment/environment.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/payment_status.dart';
+import 'package:proyecto_app_delivery_gessof/src/pages/account/support_page.dart';
 import 'package:proyecto_app_delivery_gessof/src/models/courier_position.dart';
 
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/account/reviews_page.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/client/orders/payment_page.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/public_order_id.dart';
@@ -86,11 +88,11 @@ class _ClientOrderTrackingPageState extends State<ClientOrderTrackingPage> {
       if (!mounted) return;
       _scheduleRefreshIfActive();
       if (!_geocoding) await _geocodeAddresses();
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       if (!silent) {
         setState(() {
-          _error = 'No se pudo cargar el pedido';
+          _error = AppAlert.fromError(error).text;
           _loading = false;
         });
       }
@@ -158,18 +160,19 @@ class _ClientOrderTrackingPageState extends State<ClientOrderTrackingPage> {
       );
       if (!mounted) return;
       if (result.success != true) {
+        final alert = AppAlert.fromResponse(result, action: AlertAction.cancel);
+        Get.snackbar(alert.title, alert.message);
+      } else {
         Get.snackbar(
-          'No se pudo cancelar',
-          result.message ?? 'Actualiza e intenta nuevamente.',
+          'Pedido cancelado',
+          'El pedido quedó cancelado. Revisa el pago para conocer el estado de una posible devolución.',
         );
       }
       await _loadOrder(silent: true);
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
-      Get.snackbar(
-        'No se pudo confirmar',
-        'Revisa el estado antes de reintentar.',
-      );
+      final alert = AppAlert.fromError(error, action: AlertAction.cancel);
+      Get.snackbar(alert.title, alert.message);
       await _loadOrder(silent: true);
     } finally {
       if (mounted) setState(() => _updating = false);
@@ -231,9 +234,23 @@ class _ClientOrderTrackingPageState extends State<ClientOrderTrackingPage> {
           title: Text(_loading ? 'Seguimiento' : '${_order['code'] ?? ''}'),
           actions: [
             IconButton(
+              tooltip: 'Ayuda con el pedido',
+              onPressed: () => Get.to(
+                () => SupportPage(
+                  role: 'CLIENTE',
+                  orderId: _orderId,
+                  provider: _appProvider,
+                ),
+              ),
+              icon: const Icon(Icons.support_agent),
+            ),
+            IconButton(
               tooltip: 'Actualizar',
               onPressed: _loadOrder,
-              icon: const Icon(Icons.refresh_rounded),
+              icon: const Icon(
+                Icons.refresh_rounded,
+                semanticLabel: 'Actualizar pedido',
+              ),
             ),
           ],
         ),
@@ -271,7 +288,10 @@ class _ClientOrderTrackingPageState extends State<ClientOrderTrackingPage> {
       padding: const EdgeInsets.fromLTRB(14, 8, 14, 32),
       children: [
         _StatusHero(order: _order, stage: _stage),
-        if (_stage.isAwaitingPayment) ...[
+        if (cancellationExplanation(_order['cancelReason'])
+            case final String message)
+          Padding(padding: const EdgeInsets.all(12), child: Text(message)),
+        if (_stage.isAwaitingPayment || (_stage.isClosed && !_isDelivered)) ...[
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: () => Get.to(
@@ -281,11 +301,7 @@ class _ClientOrderTrackingPageState extends State<ClientOrderTrackingPage> {
               ),
             ),
             icon: const Icon(Icons.payment),
-            label: Text(
-              Environment.autoApproveTestPayments
-                  ? 'Continuar pedido de prueba'
-                  : 'Ir a pagar',
-            ),
+            label: const Text('Revisar pago'),
           ),
         ],
         if (_isDelivered && publicOrderId(_orderId) != null) ...[

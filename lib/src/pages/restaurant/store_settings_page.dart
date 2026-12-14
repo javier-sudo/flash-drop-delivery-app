@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/app_provider.dart';
 
 class StoreSettingsPage extends StatefulWidget {
@@ -45,9 +46,14 @@ class _StoreSettingsPageState extends State<StoreSettingsPage> {
     try {
       final value = await widget.provider.getMyRestaurant();
       if (mounted) setState(() => _setStore(value));
-    } catch (_) {
+    } catch (failure) {
       if (mounted) {
-        setState(() => error = 'No se pudo cargar la configuración del local.');
+        setState(
+          () => error = AppAlert.fromError(
+            failure,
+            action: AlertAction.storeSettings,
+          ).text,
+        );
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -58,12 +64,28 @@ class _StoreSettingsPageState extends State<StoreSettingsPage> {
     setState(() => busy = true);
     try {
       final result = await widget.provider.updateMyRestaurantOpen(value);
-      if (mounted) setState(() => _setStore(result));
-    } catch (_) {
+      if (mounted) {
+        setState(() => _setStore(result));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              value
+                  ? 'Recepción de pedidos activada. Se respetará el horario del local.'
+                  : 'Local cerrado: no recibirás pedidos nuevos.',
+            ),
+          ),
+        );
+      }
+    } catch (failure) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No se pudo cambiar la disponibilidad.'),
+          SnackBar(
+            content: Text(
+              AppAlert.fromError(
+                failure,
+                action: AlertAction.storeSettings,
+              ).text,
+            ),
           ),
         );
       }
@@ -82,12 +104,15 @@ class _StoreSettingsPageState extends State<StoreSettingsPage> {
           context,
         ).showSnackBar(const SnackBar(content: Text('Horarios guardados.')));
       }
-    } catch (_) {
+    } catch (failure) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text(
-              'No se pudieron guardar los horarios. Revisa los tramos e intenta nuevamente.',
+              AppAlert.fromError(
+                failure,
+                action: AlertAction.storeSettings,
+              ).text,
             ),
           ),
         );

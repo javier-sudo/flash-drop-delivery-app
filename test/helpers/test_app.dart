@@ -56,8 +56,20 @@ class FakeProvider extends AppProvider {
   }
 
   @override
-  Future<List<Map<String, dynamic>>> getOrders({String? view}) =>
-      _demo.orders(view: view);
+  Future<List<Map<String, dynamic>>> getOrders({
+    String? view,
+    List<String>? statuses,
+    int? page,
+    int? size,
+  }) async {
+    var rows = await _demo.orders(view: view);
+    if (statuses != null && statuses.isNotEmpty) {
+      rows = rows.where((r) => statuses.contains(r['status'])).toList();
+    }
+    if (size != null) rows = rows.skip((page ?? 0) * size).take(size).toList();
+    return rows;
+  }
+
   @override
   Future<Map<String, dynamic>> getOrderDetail(Object orderId) =>
       _demo.orderDetail(orderId);
@@ -67,6 +79,12 @@ class FakeProvider extends AppProvider {
     String status, {
     String? deliveryPin,
   }) => _demo.updateStatus(orderId, status);
+  @override
+  Future<ResponseApi> rejectOrder(
+    Object orderId, {
+    required String reasonCode,
+    String? reasonText,
+  }) => _demo.updateStatus(orderId, 'Rechazado');
   @override
   Future<ResponseApi> deliverOrder(Object orderId, String code) =>
       _demo.deliver(orderId, code);

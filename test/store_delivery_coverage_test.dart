@@ -202,9 +202,7 @@ void main() {
     await tester.tap(find.text('Guardar zona'));
     await tester.pump();
     expect(
-      find.text(
-        'Ubicacion guardada, pero no se pudo guardar el radio. Reintenta.',
-      ),
+      find.textContaining('Ubicación guardada, pero no se confirmó el radio.'),
       findsOneWidget,
     );
     expect(api.savedRadius, isNull);
@@ -224,7 +222,7 @@ void main() {
       final api = StoreCoverageProvider()..failLoading = true;
       await open(tester, api);
       expect(
-        find.text('No se pudo cargar la zona de despacho.'),
+        find.textContaining('No se pudo confirmar la operación'),
         findsOneWidget,
       );
       api.failLoading = false;

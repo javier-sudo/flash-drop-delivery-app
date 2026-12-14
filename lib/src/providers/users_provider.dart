@@ -2,6 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'package:proyecto_app_delivery_gessof/src/models/api_failure.dart';
 
 import 'package:proyecto_app_delivery_gessof/src/environment/environment.dart';
 import 'package:proyecto_app_delivery_gessof/src/models/response_api.dart';
@@ -159,6 +160,9 @@ class UsersProvider {
     http.Response response, {
     bool mapLoginResult = false,
   }) {
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return apiResponse(response);
+    }
     try {
       final decoded = jsonDecode(response.body);
       final body = decoded is Map<String, dynamic>
@@ -180,6 +184,7 @@ class UsersProvider {
             : body;
         return ResponseApi(
           success: true,
+          statusCode: response.statusCode,
           data: {
             'id': payload['userId'],
             'name': payload['name'],
@@ -192,12 +197,15 @@ class UsersProvider {
       }
       return ResponseApi(
         success: true,
+        statusCode: response.statusCode,
         data: body,
         message: body['message']?.toString(),
       );
     } catch (_) {
       return ResponseApi(
         success: false,
+        statusCode: response.statusCode,
+        error: 'INVALID_RESPONSE',
         message: 'Respuesta invalida del servidor',
       );
     }

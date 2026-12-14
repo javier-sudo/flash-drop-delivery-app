@@ -101,6 +101,9 @@ void main() {
     await tester.tap(find.byType(SwitchListTile));
     await tester.pumpAndSettle();
     expect(provider.accepting, true);
-    expect(find.text('No se pudo cambiar la disponibilidad.'), findsOneWidget);
+    expect(
+      find.textContaining('No se pudo confirmar la operación'),
+      findsOneWidget,
+    );
   });
 }

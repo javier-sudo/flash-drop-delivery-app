@@ -106,7 +106,11 @@ class _ProductSheetState extends State<_ProductSheet> {
                   tooltip: 'Cerrar',
                   style: IconButton.styleFrom(backgroundColor: Colors.white),
                   onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close, color: FD.navy),
+                  icon: const Icon(
+                    Icons.close,
+                    color: FD.navy,
+                    semanticLabel: 'Cerrar producto',
+                  ),
                 ),
               ),
             ],
@@ -197,13 +201,21 @@ class _Stepper extends StatelessWidget {
           IconButton(
             tooltip: 'Quitar uno',
             onPressed: value > 1 ? () => onChanged(value - 1) : null,
-            icon: const Icon(Icons.remove, color: FD.navy),
+            icon: const Icon(
+              Icons.remove,
+              color: FD.navy,
+              semanticLabel: 'Quitar uno',
+            ),
           ),
           Text('$value', style: FD.text(16, weight: FontWeight.w800)),
           IconButton(
             tooltip: 'Agregar uno',
             onPressed: value < 20 ? () => onChanged(value + 1) : null,
-            icon: const Icon(Icons.add, color: FD.navy),
+            icon: const Icon(
+              Icons.add,
+              color: FD.navy,
+              semanticLabel: 'Agregar uno',
+            ),
           ),
         ],
       ),

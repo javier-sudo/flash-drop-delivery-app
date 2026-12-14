@@ -2,10 +2,12 @@
 // compartida entre isolates.
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_storage/get_storage.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/users_provider.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/local_notifications_service.dart';
+import 'package:proyecto_app_delivery_gessof/src/services/background_order_sync_service.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/notifications/notice_store.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/order_watch_service.dart';
 import 'package:proyecto_app_delivery_gessof/src/services/session_manager.dart';
@@ -48,6 +50,58 @@ class _BrokenStore extends MemoryNoticeStore {
 
 void main() {
   setUpAll(initTestStorage);
+  setUp(() => BackgroundOrderSyncService.sessionExpired = false);
+
+  test('sesion vencida detiene el servicio y no vuelve a consultar', () async {
+    var syncs = 0;
+    var stops = 0;
+    final handler = OrderWatchTaskHandler(
+      readMode: () async => WatchMode.store,
+      sync: () async {
+        syncs++;
+        BackgroundOrderSyncService.sessionExpired = true;
+        return true;
+      },
+      stop: () async {
+        stops++;
+      },
+    );
+    await handler.onStart(DateTime.now(), TaskStarter.system);
+    handler.onRepeatEvent(DateTime.now());
+    await pumpEventQueue();
+    expect(syncs, 1);
+    expect(stops, 1);
+  });
+
+  test(
+    'servicio retoma al reiniciar y actualizar sin detenerse con recientes',
+    () {
+      final options = OrderWatchService.taskOptions;
+      expect(options.autoRunOnBoot, isTrue);
+      expect(options.autoRunOnMyPackageReplaced, isTrue);
+      expect(options.stopWithTask, isFalse);
+    },
+  );
+
+  for (final mode in [WatchMode.none, WatchMode.store]) {
+    test('arranque valida modo $mode antes de consultar pedidos', () async {
+      var syncs = 0;
+      var stops = 0;
+      final handler = OrderWatchTaskHandler(
+        readMode: () async => mode,
+        sync: () async {
+          syncs++;
+          return true;
+        },
+        stop: () async {
+          stops++;
+        },
+      );
+      await handler.onStart(DateTime.now(), TaskStarter.system);
+      expect(syncs, mode == WatchMode.none ? 0 : 1);
+      expect(stops, mode == WatchMode.none ? 1 : 0);
+    });
+  }
 
   group('cuándo corre el servicio', () {
     test('sin sesión no corre', () {

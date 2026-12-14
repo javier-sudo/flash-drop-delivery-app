@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'package:proyecto_app_delivery_gessof/src/utils/payment_status.dart';
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:proyecto_app_delivery_gessof/src/environment/environment.dart';
 import 'package:proyecto_app_delivery_gessof/src/pages/client/home/client_shell_controller.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/test_payment.dart';
@@ -43,7 +45,24 @@ class _OrderPaymentPageState extends State<OrderPaymentPage>
   bool _redirected = false;
   String get _status => '${_payment['paymentStatus'] ?? ''}'.toUpperCase();
   String get _orderStatus => '${_payment['orderStatus'] ?? ''}'.toLowerCase();
+  bool get _deadlineExpired {
+    final expires = DateTime.tryParse('${_payment['paymentExpiresAt'] ?? ''}');
+    return _status != 'APROBADO' &&
+        expires != null &&
+        !DateTime.now().isBefore(expires);
+  }
+
+  bool get _orderClosed =>
+      _orderStatus == 'cancelado' || _orderStatus == 'rechazado';
+  bool get _needsPolling =>
+      !_closed ||
+      (_deadlineExpired && _status != 'EXPIRADO' && !_orderClosed) ||
+      (_status == 'APROBADO' &&
+          _orderClosed &&
+          (_payment['refundStatus'] == null ||
+              _payment['refundStatus'] == 'PENDIENTE'));
   bool get _closed =>
+      _deadlineExpired ||
       _status == 'APROBADO' ||
       _status == 'EXPIRADO' ||
       _orderStatus.contains('cancelado') ||
@@ -64,7 +83,8 @@ class _OrderPaymentPageState extends State<OrderPaymentPage>
   void _startPolling() {
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!_closed && !_busy) _load();
+      if (mounted) setState(() {});
+      if (_needsPolling && !_busy) _load();
     });
   }
 
@@ -116,17 +136,19 @@ class _OrderPaymentPageState extends State<OrderPaymentPage>
               : 'El pedido aun no esta confirmado. Puedes reintentar sin crear otro pedido.';
         }
       });
-      if (_closed) _timer?.cancel();
+      if (!_needsPolling) {
+        _timer?.cancel();
+      } else if (_timer?.isActive != true) {
+        _startPolling();
+      }
       if (widget.autoApproveTestPayment && testOrderIsConfirmed(data)) {
         _showConfirmedOrder();
       }
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = widget.autoApproveTestPayment
-              ? 'No se pudo confirmar el pedido de prueba. El pedido se conserva; actualiza o reintenta.'
-              : 'No se pudo comprobar el pago. El pedido se conserva.';
+          _error = AppAlert.fromError(error, action: AlertAction.payment).text;
         });
       }
     } finally {
@@ -166,11 +188,14 @@ class _OrderPaymentPageState extends State<OrderPaymentPage>
     try {
       await action();
       await _load();
-    } catch (_) {
+    } catch (error) {
+      await _load();
       if (mounted) {
         setState(
-          () => _error =
-              'No se pudo confirmar la operación. Actualiza antes de reintentar.',
+          () => _error = AppAlert.fromError(
+            error,
+            action: AlertAction.payment,
+          ).text,
         );
       }
     } finally {
@@ -185,19 +210,21 @@ class _OrderPaymentPageState extends State<OrderPaymentPage>
     final expires = DateTime.tryParse('${_payment['paymentExpiresAt'] ?? ''}');
     final expired =
         _status == 'EXPIRADO' ||
-        (expires != null && DateTime.now().isAfter(expires) && !approved);
+        (expires != null && !DateTime.now().isBefore(expires) && !approved);
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.autoApproveTestPayment
-              ? 'Pedido de prueba'
+          _testGateway
+              ? widget.autoApproveTestPayment
+                    ? 'Pedido de prueba'
+                    : 'Pago de prueba'
               : 'Pago del pedido',
         ),
         actions: [
           IconButton(
             tooltip: 'Actualizar pago',
             onPressed: _busy ? null : _load,
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Icons.refresh, semanticLabel: 'Actualizar pago'),
           ),
         ],
       ),
@@ -230,8 +257,42 @@ class _OrderPaymentPageState extends State<OrderPaymentPage>
                 if (_orderStatus.contains('cancelado') ||
                     _orderStatus.contains('rechazado'))
                   Text('Pedido: ${_payment['orderStatus']}'),
+                if (cancellationExplanation(_payment['cancelReason'])
+                    case final String message)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(message),
+                  ),
+                if (refundMessage(_payment['refundStatus'])
+                    case final String message)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(message),
+                  ),
+                if (approved &&
+                    _orderClosed &&
+                    _payment['refundStatus'] == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      'El estado de devolución todavía no está informado. Actualiza para consultarlo.',
+                    ),
+                  ),
+                if (approved && _orderClosed && _testGateway)
+                  const Text(
+                    'Pago y devolución de prueba: no representan movimientos bancarios reales.',
+                  ),
                 if (expires != null && !approved)
-                  Text('Vence: ${expires.toLocal()}'),
+                  Text(
+                    '${expired ? 'Venció' : 'Vence'}: ${_paymentDeadline(expires)}',
+                  ),
+                if (expired && !approved)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      'El plazo de este pago terminó. Revisa el estado del pedido antes de volver a comprar.',
+                    ),
+                  ),
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -330,4 +391,10 @@ class _OrderPaymentPageState extends State<OrderPaymentPage>
             ),
     );
   }
+}
+
+String _paymentDeadline(DateTime value) {
+  final date = value.toLocal();
+  String two(int number) => number.toString().padLeft(2, '0');
+  return '${two(date.day)}/${two(date.month)}/${date.year} ${two(date.hour)}:${two(date.minute)}';
 }

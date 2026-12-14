@@ -245,6 +245,30 @@ void main() {
       expect(batch.show.single.title, 'Pedido FD-5 cancelado');
     });
 
+    test('avisa la cancelación de un pedido asignado o retirado', () {
+      for (final before in ['ASIGNADO', 'RETIRADO']) {
+        final state = persist(
+          OrderNotificationRules.courierRoutes(null, [order(7, before)]),
+        );
+        final batch = OrderNotificationRules.courierRoutes(state, [
+          order(7, 'CANCELADO'),
+        ]);
+        expect(batch.show, hasLength(1), reason: before);
+      }
+    });
+
+    test('B6: no avisa un pedido que nunca tomó', () {
+      final state = persist(
+        OrderNotificationRules.courierRoutes(null, [
+          order(66, 'LISTO_PARA_RETIRO'),
+        ]),
+      );
+      final batch = OrderNotificationRules.courierRoutes(state, [
+        order(66, 'CANCELADO'),
+      ]);
+      expect(batch.show, isEmpty);
+    });
+
     test('no avisa los cambios que hace él mismo', () {
       final state = persist(
         OrderNotificationRules.courierRoutes(null, [order(5, 'RETIRADO')]),
@@ -457,7 +481,7 @@ void main() {
       final assigned = {...ready, 'deliveryId': 12};
       final first = OrderNotificationRules.store(seed([ready]), [assigned]);
       final released = OrderNotificationRules.store(persist(first), [ready]);
-      expect(released.show, isEmpty);
+      expect(released.show.single.title, 'Repartidor liberó #78');
       expect(released.cancel, contains(first.show.single.id));
       final again = OrderNotificationRules.store(persist(released), [assigned]);
       expect(again.show.single.id, first.show.single.id);
@@ -534,12 +558,18 @@ void main() {
       expect(jsonDecode(batch.show.single.payload)['orderId'], '1');
     });
 
-    test('listo para retiro no avisa', () {
+    test('listo para retiro avisa una sola vez', () {
       final batch = OrderNotificationRules.client(
         seed([order(1, 'PREPARANDO')]),
         [order(1, 'LISTO_PARA_RETIRO')],
       );
-      expect(batch.show, isEmpty);
+      expect(batch.show.single.title, 'Tu pedido está listo');
+      expect(
+        OrderNotificationRules.client(persist(batch), [
+          order(1, 'LISTO_PARA_RETIRO'),
+        ]).show,
+        isEmpty,
+      );
     });
 
     test('en camino avisa con prioridad alta y sin mostrar el código', () {

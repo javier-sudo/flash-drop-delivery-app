@@ -13,6 +13,7 @@ class ResponseApi {
   String? error;
   int? remainingAttempts;
   bool? codeRenewed;
+  int? existingTicketId;
 
   ResponseApi({
     this.success,
@@ -22,6 +23,7 @@ class ResponseApi {
     this.error,
     this.remainingAttempts,
     this.codeRenewed,
+    this.existingTicketId,
   });
 
   factory ResponseApi.fromJson(Map<String, dynamic> json) => ResponseApi(
@@ -32,6 +34,7 @@ class ResponseApi {
     error: json["error"],
     remainingAttempts: json["remainingAttempts"],
     codeRenewed: json["codeRenewed"],
+    existingTicketId: int.tryParse('${json["existingTicketId"]}'),
   );
 
   Map<String, dynamic> toJson() => {
@@ -42,5 +45,6 @@ class ResponseApi {
     "error": error,
     "remainingAttempts": remainingAttempts,
     "codeRenewed": codeRenewed,
+    if (existingTicketId != null) "existingTicketId": existingTicketId,
   };
 }
