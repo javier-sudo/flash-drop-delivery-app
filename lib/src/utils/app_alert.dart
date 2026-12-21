@@ -95,6 +95,24 @@ class AppAlert {
       return _unconfirmed('La respuesta tardó demasiado', action);
     }
     if (code == 'NETWORK') return _unconfirmed('Sin conexión', action);
+    if (status == 403 &&
+        code == 'ACCOUNT_SUSPENDED' &&
+        action == AlertAction.login) {
+      return const AppAlert(
+        'Cuenta suspendida',
+        'Tu cuenta está suspendida, contacta a soporte',
+      );
+    }
+    if (code == 'COURIER_BLOCKED' &&
+        status != null &&
+        status >= 400 &&
+        status < 500 &&
+        action == AlertAction.claim) {
+      return const AppAlert(
+        'Tu cuenta de repartidor está bloqueada',
+        'Contacta a soporte.',
+      );
+    }
     if (status == 401) {
       if (action == AlertAction.login) {
         return const AppAlert(
