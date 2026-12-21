@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/store_support_pause.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/app_alert.dart';
 import 'package:proyecto_app_delivery_gessof/src/providers/app_provider.dart';
 
@@ -10,7 +12,8 @@ class StoreSettingsPage extends StatefulWidget {
   State<StoreSettingsPage> createState() => _StoreSettingsPageState();
 }
 
-class _StoreSettingsPageState extends State<StoreSettingsPage> {
+class _StoreSettingsPageState extends State<StoreSettingsPage>
+    with WidgetsBindingObserver {
   static const days = [
     'Lunes',
     'Martes',
@@ -24,15 +27,79 @@ class _StoreSettingsPageState extends State<StoreSettingsPage> {
   List<Map<String, dynamic>> hours = [];
   bool busy = false;
   String? error;
+  Timer? _refreshTimer;
+  Timer? _expiryTimer;
+  bool _refreshing = false;
+  bool _statusStale = false;
+  StoreSupportPause get _pause => StoreSupportPause.fromStore(store);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _refreshStatus(),
+    );
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refreshTimer?.cancel();
+    _expiryTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshStatus();
+  }
+
+  void _scheduleExpiry() {
+    _expiryTimer?.cancel();
+    final until = _pause.until;
+    if (!_pause.active || until == null) return;
+    final delay = until.difference(DateTime.now());
+    if (delay.isNegative || delay > const Duration(days: 7)) return;
+    _expiryTimer = Timer(
+      delay + const Duration(milliseconds: 200),
+      _refreshStatus,
+    );
+  }
+
+  Future<void> _refreshStatus() async {
+    if (!mounted || busy || _refreshing || store == null) return;
+    setState(() => _refreshing = true);
+    try {
+      final value = await widget.provider.getMyRestaurant();
+      if (!mounted) return;
+      setState(() {
+        store = value;
+        _statusStale = false;
+        error = null;
+      });
+      _scheduleExpiry();
+    } catch (failure) {
+      if (mounted) {
+        setState(() {
+          _statusStale = true;
+          error = AppAlert.fromError(
+            failure,
+            action: AlertAction.storeSettings,
+          ).text;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
   }
 
   void _setStore(Map<String, dynamic> value) {
     store = value;
+    _statusStale = false;
+    _scheduleExpiry();
     hours = (value['hours'] as List? ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
@@ -61,6 +128,7 @@ class _StoreSettingsPageState extends State<StoreSettingsPage> {
   }
 
   Future<void> _switch(bool value) async {
+    if (busy || _refreshing || _statusStale || _pause.active) return;
     setState(() => busy = true);
     try {
       final result = await widget.provider.updateMyRestaurantOpen(value);
@@ -69,7 +137,9 @@ class _StoreSettingsPageState extends State<StoreSettingsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              value
+              _pause.active
+                  ? _pause.message
+                  : value
                   ? 'Recepción de pedidos activada. Se respetará el horario del local.'
                   : 'Local cerrado: no recibirás pedidos nuevos.',
             ),
@@ -185,7 +255,16 @@ class _StoreSettingsPageState extends State<StoreSettingsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Disponibilidad del local')),
+    appBar: AppBar(
+      title: const Text('Disponibilidad del local'),
+      actions: [
+        IconButton(
+          tooltip: 'Actualizar disponibilidad',
+          onPressed: busy || _refreshing ? null : _refreshStatus,
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
     body: error != null && store == null
         ? Center(
             child: Column(
@@ -201,13 +280,29 @@ class _StoreSettingsPageState extends State<StoreSettingsPage> {
         : ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              if (_pause.active)
+                ListTile(
+                  leading: const Icon(Icons.pause_circle_outline),
+                  title: Text(_pause.message),
+                ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(error!),
+                ),
               SwitchListTile(
                 title: const Text('Recibir pedidos'),
                 subtitle: Text(
-                  store!['open'] == true ? 'Local abierto' : 'Local cerrado',
+                  _pause.active
+                      ? 'Pausado por soporte'
+                      : store!['open'] == true
+                      ? 'Local abierto'
+                      : 'Local cerrado',
                 ),
                 value: store!['acceptingOrders'] == true,
-                onChanged: busy ? null : _switch,
+                onChanged: busy || _refreshing || _statusStale || _pause.active
+                    ? null
+                    : _switch,
               ),
               const Divider(),
               const ListTile(

@@ -21,6 +21,7 @@ import 'package:proyecto_app_delivery_gessof/src/services/local_notifications_se
 import 'package:proyecto_app_delivery_gessof/src/services/order_watch_service.dart';
 import 'package:proyecto_app_delivery_gessof/src/theme/app_theme.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/format.dart';
+import 'package:proyecto_app_delivery_gessof/src/utils/store_support_pause.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/delivery_assignment.dart';
 import 'package:proyecto_app_delivery_gessof/src/utils/public_order_id.dart';
 import 'package:proyecto_app_delivery_gessof/src/widgets/ui/illustration.dart';
@@ -498,6 +499,7 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
         children: [
           _StoreHeader(
             name: _store?['name']?.toString() ?? restaurantName,
+            pauseMessage: StoreSupportPause.fromStore(_store).message,
             isOpen: _store?['open'] is bool ? _store!['open'] as bool : null,
             incoming: _count('Nuevo pedido'),
             cooking: _count('Preparando'),
@@ -605,6 +607,7 @@ class _RestaurantOrdersListPageState extends State<RestaurantOrdersListPage> {
 // ─── Cabecera ────────────────────────────────────────────────────────────────
 
 class _StoreHeader extends StatelessWidget {
+  final String pauseMessage;
   final String name;
   final int incoming;
   final int cooking;
@@ -612,6 +615,7 @@ class _StoreHeader extends StatelessWidget {
   final bool? isOpen;
 
   const _StoreHeader({
+    this.pauseMessage = '',
     required this.name,
     required this.incoming,
     required this.cooking,
@@ -661,7 +665,9 @@ class _StoreHeader extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      isOpen == null
+                      pauseMessage.isNotEmpty
+                          ? pauseMessage
+                          : isOpen == null
                           ? 'Disponibilidad no disponible'
                           : isOpen!
                           ? 'Local abierto · recibiendo pedidos'
