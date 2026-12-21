@@ -2,9 +2,9 @@
 
 Base: main beee137, app 1.0.64. No requiere dependencias nuevas.
 
-- ACCOUNT_SUSPENDED con 403 al ingresar muestra Cuenta suspendida / Contacta
-  a soporte. Otros 403 conservan su explicacion; no se deduce una suspension
-  a partir de texto libre o un fallo generico.
+- ACCOUNT_SUSPENDED con 403 al ingresar muestra Cuenta suspendida / Tu cuenta
+  está suspendida, contacta a soporte. Otros 403 conservan su explicacion; no
+  se deduce una suspension a partir de texto libre o un fallo generico.
 - COURIER_BLOCKED al tomar pedidos muestra Tu cuenta de repartidor esta
   bloqueada / Contacta a soporte. Queda preparado para el PR de orders.
 - Ajustes y cabecera del panel de pedidos del comercio muestran pausa,

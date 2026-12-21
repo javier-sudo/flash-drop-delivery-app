@@ -37,7 +37,7 @@ void main() {
   for (final code in ['ACCOUNT_SUSPENDED', 'COURIER_BLOCKED']) {
     test('$code is preserved through the HTTP parser and explained', () {
       final response = apiResponse(
-        http.Response(jsonEncode({'error': code}), 403),
+        http.Response(jsonEncode({'code': code}), 403),
       );
       final alert = AppAlert.fromResponse(
         response,
@@ -45,7 +45,12 @@ void main() {
             ? AlertAction.login
             : AlertAction.claim,
       );
-      expect(alert.message, 'Contacta a soporte.');
+      expect(
+        alert.message,
+        code == 'ACCOUNT_SUSPENDED'
+            ? 'Tu cuenta está suspendida, contacta a soporte'
+            : 'Contacta a soporte.',
+      );
       expect(
         alert.title,
         code == 'ACCOUNT_SUSPENDED'
@@ -93,6 +98,14 @@ void main() {
       );
     },
   );
+
+  test('deadline with a time zone is shown as the same instant', () {
+    final pause = StoreSupportPause.fromStore({
+      'pauseReason': 'Incidente QA',
+      'pausedUntil': '2099-12-01T18:35:00-03:00',
+    });
+    expect(pause.until!.toUtc(), DateTime.utc(2099, 12, 1, 21, 35));
+  });
 
   Future<void> mount(WidgetTester tester, _PausedStore provider) async {
     await tester.pumpWidget(

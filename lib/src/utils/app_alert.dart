@@ -98,7 +98,10 @@ class AppAlert {
     if (status == 403 &&
         code == 'ACCOUNT_SUSPENDED' &&
         action == AlertAction.login) {
-      return const AppAlert('Cuenta suspendida', 'Contacta a soporte.');
+      return const AppAlert(
+        'Cuenta suspendida',
+        'Tu cuenta está suspendida, contacta a soporte',
+      );
     }
     if (code == 'COURIER_BLOCKED' &&
         status != null &&
